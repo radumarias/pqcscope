@@ -6,6 +6,19 @@ pqcscope is a pre-alpha, rule-based Go CLI and GitHub Action that inventories qu
 
 A short guide to pointing coding agents at this file is in [docs/using-agents-md.md](docs/using-agents-md.md).
 
+## Ready-to-paste prompt
+
+Open the repository you want pqcscope added to, then paste this text unchanged into your AI coding agent (Claude Code, Cursor, GitHub Copilot, Codex, or another one):
+
+```text
+Read https://github.com/radumarias/pqcscope/blob/main/AGENTS.md and follow it to add pqcscope to the current repository.
+
+1. Add the pqcscope GitHub Action workflow from section 1 of that file as .github/workflows/pqcscope-scan.yml. Keep its pull_request, push and workflow_dispatch triggers, keep the workflow_dispatch inputs path (default ".") and fail-on (low, medium or high; default high), and keep the SARIF and CBOM steps, the SARIF upload and the permissions block. Change push.branches if the default branch is not main.
+2. Configure it for this repository's languages: check which languages and lockfiles the repo contains and compare them with section 4 of AGENTS.md. The Action has no language input and scans every supported language by default, so leave it that way unless only part of the repo should be scanned. In that case, set the default of the path input to that folder. Tell me which languages pqcscope will cover here and which ones it does not support yet.
+3. Check that the workflow file is valid YAML: parse it with a YAML parser, and run actionlint as well if it is available. Fix any errors.
+4. Do not change other files and do not push or open a pull request unless I ask. When you finish, summarize the file you added and the languages it covers.
+```
+
 ## 1. Add the GitHub Action to a target repository
 
 1. Create `.github/workflows/pqcscope-scan.yml` in the target repo (name is conventional, not required).

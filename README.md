@@ -34,6 +34,8 @@ The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without 
 
 [AGENTS.md](AGENTS.md) lets any AI coding agent add pqcscope to a repo step by step; see [docs/using-agents-md.md](docs/using-agents-md.md) for how to point an agent at it.
 
+To add pqcscope to a repository, paste the [ready-to-paste prompt](AGENTS.md#ready-to-paste-prompt) into your AI coding agent while it is working in that repository.
+
 ## Usage
 
 ```bash
