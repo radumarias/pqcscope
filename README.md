@@ -1,7 +1,5 @@
 # pqcscope
 
-**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go and Java are scanned by a tree-sitter layer (plus the Java lexer fallback and the config detector). Python, Node, the other lockfile parsers (only `Cargo.lock` is read so far), and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
-
 pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
 
 > [!TIP]
@@ -19,6 +17,8 @@ pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulne
 > ```
 >
 > <sub>Works with:</sub> <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Claude.ai" src="https://img.shields.io/badge/Claude.ai-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Cursor" src="https://img.shields.io/badge/Cursor-000000?style=flat-square&logo=cursor&logoColor=white"> <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub_Copilot-24292F?style=flat-square&logo=githubcopilot&logoColor=white"> <img alt="Codex" src="https://img.shields.io/badge/Codex-10A37F?style=flat-square&logo=openai&logoColor=white">
+
+**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go and Java are scanned by a tree-sitter layer (plus the Java lexer fallback and the config detector). Python, Node, the other lockfile parsers (only `Cargo.lock` is read so far), and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
 
 A week-1 benchmark (6 December 2026) of existing tools on 35 labelled fixtures caught about 8–10 findings. None detected Rust source APIs, and most CycloneDX documents failed schema checks because algorithm OIDs were missing. pqcscope aims to close that gap.
 
