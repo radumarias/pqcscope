@@ -251,3 +251,39 @@ func FuzzPythonDetector(f *testing.F) {
 		AnalyzePython("x.py", []byte(s))
 	})
 }
+
+// JWT algorithm lists in variables: every algorithm of the list is reported
+// at the use, HS* never is, and the note says where the list is defined.
+func TestPythonJWTVariableLists(t *testing.T) {
+	t.Parallel()
+	name, src := fixture(t, "python", "treesitter", "jwt_vars.py")
+	fs := AnalyzePython(name, src)
+	algs := map[int][]string{}
+	for _, f := range fs {
+		algs[f.Line] = append(algs[f.Line], f.Algorithm)
+	}
+	for _, f := range fs {
+		if strings.HasPrefix(f.Algorithm, "HS") || strings.Contains(f.Algorithm, "HMAC") {
+			t.Errorf("HMAC algorithm reported: %+v", f)
+		}
+	}
+	find := func(marker string) int {
+		for i, l := range strings.Split(string(src), "\n") {
+			if strings.Contains(l, marker) {
+				return i + 1
+			}
+		}
+		t.Fatalf("marker %q not found", marker)
+		return 0
+	}
+	if got := len(algs[find("algorithms=ALGS)  # EXPECT")]); got != 2 { // RS256 and ES256
+		t.Errorf("ALGS list: %d findings, want 2", got)
+	}
+	if got := len(algs[find("algorithms=COMBINED)")]); got != 3 {
+		t.Errorf("COMBINED list: %d findings, want 3", got)
+	}
+	f := mustOne(t, fs, find("algorithms=self.ALGORITHMS"), "python-jwt-algorithm")
+	if !strings.Contains(f.Message, "defined on line") {
+		t.Errorf("no origin note: %s", f.Message)
+	}
+}

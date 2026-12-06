@@ -204,9 +204,27 @@ func (a *pyAnalyzer) handleCall(call sitter.Node) {
 		return
 	}
 	pos, kw := a.args(call)
-	cn := a.canon(fn)
+	rn := a.resolveNode(fn)
+	cn := pyCanon(rn.path)
+	a.curNote = viaNote(rn)
+	defer func() { a.curNote = "" }()
+	if !a.wrap && a.ix != nil {
+		if ws := a.ix.wrapsOf(rn); len(ws) > 0 && rn.mod != a.mod {
+			// A project function that returns a crypto call: report at this call site.
+			for _, w := range ws {
+				a.curNote = fmt.Sprintf("Called through %s(), defined in %s:%d, which wraps %s.", rn.sym, rn.mod.rel, w.line, w.api)
+				if v := viaNote(rn); v != "" {
+					a.curNote += " " + v
+				}
+				a.report(w.rule, w.api, w.library, w.cls, fn)
+			}
+			return
+		}
+	}
 	if cn == "" {
-		a.methodCall(fn, pos, kw)
+		if !a.jwcryptoMethod(fn, pos, kw) {
+			a.methodCall(fn, pos, kw)
+		}
 		return
 	}
 	arg := func(i int, name string) (sitter.Node, bool) { return pyArg(pos, kw, i, name) }
@@ -682,6 +700,11 @@ func (a *pyAnalyzer) handleCall(call sitter.Node) {
 	case "jwcrypto.jwk.JWK.generate":
 		a.jwkGenerate(rep, kw)
 		return
+	case "jwcrypto.jwt.JWT":
+		if n, ok := kw["algs"]; ok {
+			a.jwtAlgs(n, api, lib)
+		}
+		return
 	case "oqs.KeyEncapsulation", "oqs.Signature":
 		if n, ok := arg(0, "alg_name"); ok {
 			if s, ok := a.evalString(n); ok {
@@ -792,21 +815,89 @@ func (a *pyAnalyzer) jwtAlgs(n sitter.Node, api, lib string) {
 			a.jwtAlgs(ch, api, lib)
 		}
 		return
-	case "attribute":
-		cn := a.canon(n)
-		if strings.HasPrefix(cn, "jose.ALGORITHMS.") {
+	case "attribute", "identifier":
+		if cn := a.canon(n); strings.HasPrefix(cn, "jose.ALGORITHMS.") {
 			if c, ok := cat.ClassifyJWT(lastPart(cn)); ok {
 				a.report("python-jwt-algorithm", api, lib, c, n)
 			}
 			a.consume(n)
+			return
+		}
+		if q, ok := a.evalStrSeq(n); ok {
+			a.jwtSeq(q, n, api, lib)
+			return
+		}
+	case "binary_operator", "call", "parenthesized_expression":
+		if q, ok := a.evalStrSeq(n); ok {
+			a.jwtSeq(q, n, api, lib)
 		}
 		return
 	}
 	if s, ok := a.evalString(n); ok {
 		if c, ok := cat.ClassifyJWT(s); ok {
+			saved := a.curNote
+			a.curNote = joinNote(saved, a.originOf(n))
+			a.report("python-jwt-algorithm", api, lib, c, n)
+			a.curNote = saved
+		}
+	}
+}
+
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + " " + b
+}
+
+// jwtSeq reports every non-HMAC algorithm of a list held in a variable at
+// the place it is used, noting where the list is defined.
+func (a *pyAnalyzer) jwtSeq(q []string, n sitter.Node, api, lib string) {
+	saved := a.curNote
+	a.curNote = joinNote(saved, a.originOf(n))
+	for _, s := range q {
+		if c, ok := cat.ClassifyJWT(s); ok {
 			a.report("python-jwt-algorithm", api, lib, c, n)
 		}
 	}
+	a.curNote = saved
+}
+
+// jwcryptoMethod handles jwcrypto calls on instances (JWS.add_signature,
+// JWS.verify) in files that import jwcrypto. add_signature takes the
+// algorithm as alg= or second argument, verify only as alg=.
+func (a *pyAnalyzer) jwcryptoMethod(fn sitter.Node, pos []sitter.Node, kw map[string]sitter.Node) bool {
+	if fn.Kind() != "attribute" {
+		return false
+	}
+	used := false
+	for _, q := range a.imports {
+		if q == "jwcrypto" || strings.HasPrefix(q, "jwcrypto.") {
+			used = true
+			break
+		}
+	}
+	if !used {
+		return false
+	}
+	at, _ := field(fn, "attribute")
+	var n sitter.Node
+	var ok bool
+	switch a.text(at) {
+	case "add_signature":
+		n, ok = pyArg(pos, kw, 1, "alg")
+	case "verify":
+		n, ok = kw["alg"]
+	default:
+		return false
+	}
+	if ok {
+		a.jwtAlgs(n, a.text(at), "jwcrypto")
+	}
+	return false
 }
 
 func (a *pyAnalyzer) jwkGenerate(rep func(string, cat.Class) int, kw map[string]sitter.Node) {
@@ -921,10 +1012,13 @@ func (a *pyAnalyzer) handleAttr(n sitter.Node) {
 			}
 		}
 	}
-	cn := a.canon(n)
+	rn := a.resolveNode(n)
+	cn := pyCanon(rn.path)
 	if cn == "" {
 		return
 	}
+	a.curNote = viaNote(rn)
+	defer func() { a.curNote = "" }()
 	lib, api := pyLibrary(cn), pyAPI(cn)
 	last := lastPart(cn)
 	switch {

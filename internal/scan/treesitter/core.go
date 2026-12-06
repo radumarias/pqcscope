@@ -136,6 +136,7 @@ type rec struct {
 	line, col                 int
 	note                      string
 	hidden                    bool
+	start                     uint // start byte of the reported node
 }
 
 func newCollector(path, lang string, src []byte) *collector {
@@ -157,7 +158,7 @@ func (c *collector) add(rule, title, api, library string, cls cat.Class, n sitte
 	if idx, ok := c.seen[key]; ok {
 		return idx
 	}
-	c.recs = append(c.recs, &rec{rule: rule, title: title, api: api, library: library, cls: cls, line: line, col: col})
+	c.recs = append(c.recs, &rec{rule: rule, title: title, api: api, library: library, cls: cls, line: line, col: col, start: n.StartByte()})
 	c.seen[key] = len(c.recs) - 1
 	return len(c.recs) - 1
 }

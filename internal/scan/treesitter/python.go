@@ -6,6 +6,7 @@
 package treesitter
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -36,7 +37,16 @@ type pyAnalyzer struct {
 	strs    map[pyKey]string
 	ints    map[pyKey]int
 	blens   map[pyKey]pyBytes
-	dead    map[pyKey]bool // parameters and names assigned more than once
+	seqs    map[pyKey][]string    // string lists, tuples and sets (JWT algorithm lists)
+	lines   map[pyKey]int         // line of the assignment that set a tracked value
+	calls   map[pyKey]sitter.Node // value of a name assigned a call once (wrapper returns)
+	dead    map[pyKey]bool        // parameters and names assigned more than once
+	ix      *PyIndex              // project symbol table, or nil
+	mod     *pyModule             // this file's module in ix, or nil
+	index   bool                  // building ix: only module-level imports are recorded
+	wrap    bool                  // building ix wrappers: calls to wrappers are not applied
+	modLvl  map[string]bool       // plain names assigned outside any class body
+	curNote string                // note for findings of the call or reference being handled
 }
 
 // AnalyzePython runs the tree-sitter Python detector over one file. It
@@ -45,18 +55,53 @@ type pyAnalyzer struct {
 // calls and references that resolve to a known crypto API, so comments,
 // strings and look-alike local names are not matched.
 func AnalyzePython(path string, src []byte) []finding.Finding {
-	tree, ms, err := run(pythonGrammar, src)
-	if err != nil {
+	return AnalyzePythonProject(path, src, nil)
+}
+
+// AnalyzePythonProject is AnalyzePython with a project symbol table (see
+// PyIndex): imports of project modules are resolved through re-exports,
+// calls to project wrappers of crypto APIs are reported at the call site,
+// and constants imported from other modules are evaluated. path must be the
+// file's path relative to the scan root, as given to NewPyIndex.
+func AnalyzePythonProject(path string, src []byte, ix *PyIndex) []finding.Finding {
+	a, tree, ok := newPyAnalyzer(path, src, ix, false, false)
+	if !ok {
 		return nil
 	}
 	defer tree.Close()
-	a := &pyAnalyzer{
+	return a.findings()
+}
+
+func newPyAnalyzerState(path string, src []byte, ix *PyIndex) *pyAnalyzer {
+	return &pyAnalyzer{
 		collector: newCollector(path, "python", src),
 		imports:   map[string]string{},
 		strs:      map[pyKey]string{},
 		ints:      map[pyKey]int{},
 		blens:     map[pyKey]pyBytes{},
+		seqs:      map[pyKey][]string{},
+		lines:     map[pyKey]int{},
+		calls:     map[pyKey]sitter.Node{},
 		dead:      map[pyKey]bool{},
+		modLvl:    map[string]bool{},
+		ix:        ix,
+		mod:       ix.module(path),
+	}
+}
+
+// newPyAnalyzer parses src and runs the passes. With index set it stops
+// after the import and constant passes (PyIndex.Add). The caller closes the
+// returned tree.
+func newPyAnalyzer(path string, src []byte, ix *PyIndex, index, wrap bool) (*pyAnalyzer, *sitter.Tree, bool) {
+	tree, ms, err := run(pythonGrammar, src)
+	if err != nil {
+		return nil, nil, false
+	}
+	a := newPyAnalyzerState(path, src, ix)
+	a.index = index
+	a.wrap = wrap
+	if index {
+		a.ix = nil // the table is being built; mod was resolved from it already
 	}
 	// Pass 1: imports, and names that shadow them.
 	shadow := map[string]bool{}
@@ -66,6 +111,10 @@ func AnalyzePython(path string, src []byte) []finding.Finding {
 			a.addImport(m.caps["import"])
 		case has(m, "from"):
 			a.addFrom(m.caps["from"])
+		case has(m, "def"):
+			if a.index && a.mod != nil {
+				a.mod.funcs = true
+			}
 		case has(m, "assign"):
 			if n, ok := m.node("aname"); ok && !inExceptClause(n) {
 				// Assignments in except handlers are usually the
@@ -83,14 +132,17 @@ func AnalyzePython(path string, src []byte) []finding.Finding {
 	for name := range shadow {
 		delete(a.imports, name)
 	}
-	if len(a.imports) == 0 && !hasMethodHint(src) {
-		return nil
+	if !a.index && len(a.imports) == 0 && !hasMethodHint(src) {
+		return a, tree, true
 	}
 	// Pass 2: constants, key lengths (source order, scoped per function).
 	for _, m := range ms {
 		if has(m, "assign") {
 			a.handleAssign(m.caps["aname"], m.caps["aval"])
 		}
+	}
+	if a.index {
+		return a, tree, true
 	}
 	// Pass 3: calls, references and JWT header dictionaries.
 	for _, m := range ms {
@@ -104,7 +156,7 @@ func AnalyzePython(path string, src []byte) []finding.Finding {
 		}
 	}
 	a.hideHybridClassical()
-	return a.findings()
+	return a, tree, true
 }
 
 // inExceptClause reports whether n sits inside an except or except* handler.
@@ -179,12 +231,28 @@ var pyTitles = map[string]string{
 }
 
 func (a *pyAnalyzer) report(rule, api, library string, c cat.Class, n sitter.Node) int {
-	return a.add(rule, pyTitles[rule], api, library, c, n)
+	before := len(a.recs)
+	idx := a.add(rule, pyTitles[rule], api, library, c, n)
+	if len(a.recs) > before && a.curNote != "" {
+		a.recs[idx].note = a.curNote
+	}
+	return idx
+}
+
+// noteRec appends text to the note of record idx.
+func (a *pyAnalyzer) noteRec(idx int, text string) {
+	if idx < 0 || idx >= len(a.recs) || text == "" || strings.Contains(a.recs[idx].note, text) {
+		return
+	}
+	a.recs[idx].note = strings.TrimSpace(a.recs[idx].note + " " + text)
 }
 
 // ---- imports and scopes ----------------------------------------------------
 
 func (a *pyAnalyzer) addImport(stmt sitter.Node) {
+	if a.index && a.scopeOf(stmt) != 0 {
+		return // only module-level imports are exported
+	}
 	for _, ch := range pyFieldAll(stmt, "name") {
 		switch ch.Kind() {
 		case "dotted_name":
@@ -206,11 +274,36 @@ func (a *pyAnalyzer) addImport(stmt sitter.Node) {
 }
 
 func (a *pyAnalyzer) addFrom(stmt sitter.Node) {
-	mod, ok := field(stmt, "module_name")
-	if !ok || mod.Kind() != "dotted_name" {
-		return // relative imports name project modules, not crypto libraries
+	if a.index && a.scopeOf(stmt) != 0 {
+		return
 	}
-	base := a.text(mod)
+	mod, ok := field(stmt, "module_name")
+	if !ok {
+		return
+	}
+	var base string
+	switch mod.Kind() {
+	case "dotted_name":
+		base = a.text(mod)
+	case "relative_import":
+		// Relative imports name project modules: resolve them against this
+		// module's package when a project index is available.
+		if a.mod == nil {
+			return
+		}
+		t := a.text(mod)
+		level := len(t) - len(strings.TrimLeft(t, "."))
+		if base = a.mod.absModule(level, strings.TrimSpace(t[level:])); base == "" {
+			return
+		}
+	default:
+		return
+	}
+	for i := uint(0); i < stmt.NamedChildCount(); i++ {
+		if ch := stmt.NamedChild(i); ch != nil && ch.Kind() == "wildcard_import" {
+			a.addStar(base)
+		}
+	}
 	for _, ch := range pyFieldAll(stmt, "name") {
 		switch ch.Kind() {
 		case "dotted_name":
@@ -221,6 +314,26 @@ func (a *pyAnalyzer) addFrom(stmt sitter.Node) {
 			if ok1 && ok2 {
 				a.imports[a.text(al)] = base + "." + a.text(n)
 			}
+		}
+	}
+}
+
+// addStar binds the names a star import of a project module exports.
+func (a *pyAnalyzer) addStar(base string) {
+	if a.index && a.mod != nil {
+		a.mod.stars = append(a.mod.stars, base)
+		return
+	}
+	if a.ix == nil {
+		return
+	}
+	m := a.ix.lookup(base, a.mod)
+	if m == nil || m == a.mod {
+		return
+	}
+	for _, n := range m.exports() {
+		if _, ok := a.imports[n]; !ok {
+			a.imports[n] = base + "." + n
 		}
 	}
 }
@@ -275,7 +388,7 @@ func (a *pyAnalyzer) lookup(n sitter.Node) (pyKey, bool) {
 	name := a.text(n)
 	sc := a.scopeOf(n)
 	k := pyKey{sc, name}
-	if a.dead[k] {
+	if _, call := a.calls[k]; a.dead[k] || call {
 		return k, false
 	}
 	if a.known(k) || sc == 0 {
@@ -292,28 +405,92 @@ func (a *pyAnalyzer) known(k pyKey) bool {
 	_, s := a.strs[k]
 	_, i := a.ints[k]
 	_, b := a.blens[k]
-	return s || i || b
+	_, q := a.seqs[k]
+	return s || i || b || q
+}
+
+// pyClassOf returns the name of the class whose body directly contains the
+// assignment target n, or "".
+func pyClassOf(n sitter.Node, src []byte) string {
+	p, ok := parent(n) // assignment
+	for i := 0; ok && i < 3; i++ {
+		p, ok = parent(p) // expression_statement, block, class_definition
+		if ok && p.Kind() == "class_definition" {
+			if nm, ok := field(p, "name"); ok {
+				return nm.Utf8Text(src)
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// enclosingClass returns the class around the method that contains n.
+func enclosingClass(n sitter.Node, src []byte) string {
+	inFunc := false
+	for p, ok := parent(n); ok; p, ok = parent(p) {
+		switch p.Kind() {
+		case "function_definition":
+			if inFunc {
+				return "" // nested function
+			}
+			inFunc = true
+		case "class_definition":
+			if !inFunc {
+				return ""
+			}
+			if nm, ok := field(p, "name"); ok {
+				return nm.Utf8Text(src)
+			}
+			return ""
+		}
+	}
+	return ""
 }
 
 func (a *pyAnalyzer) handleAssign(name, val sitter.Node) {
 	k := pyKey{a.scopeOf(name), a.text(name)}
+	a.storeAssign(k, val, lineOf(name))
+	if k.scope == 0 && pyClassOf(name, a.src) == "" {
+		a.modLvl[k.name] = true
+	}
+	if k.scope == 0 {
+		// A class attribute is also tracked as Class.NAME, for C.NAME,
+		// self.NAME and cls.NAME (and for other modules through PyIndex).
+		if cls := pyClassOf(name, a.src); cls != "" {
+			a.storeAssign(pyKey{0, cls + "." + k.name}, val, lineOf(name))
+		}
+	}
+}
+
+func (a *pyAnalyzer) storeAssign(k pyKey, val sitter.Node, line int) {
 	if a.dead[k] {
 		return
 	}
 	s, sok := a.evalString(val)
 	i, iok := a.evalInt(val)
 	b, bok := a.evalBytes(val)
+	q, qok := a.evalStrSeq(val)
 	if a.known(k) {
 		// Reassigned: keep the value only when it is the same.
-		same := (sok && a.strs[k] == s) || (iok && a.ints[k] == i) || (bok && a.blens[k].n == b.n)
+		same := (sok && a.strs[k] == s) || (iok && a.ints[k] == i) || (bok && a.blens[k].n == b.n) ||
+			(qok && strings.Join(a.seqs[k], "\x00") == strings.Join(q, "\x00"))
 		if !same {
 			delete(a.strs, k)
 			delete(a.ints, k)
 			delete(a.blens, k)
+			delete(a.seqs, k)
 			a.dead[k] = true
 		}
+		delete(a.calls, k)
 		return
 	}
+	if _, twice := a.calls[k]; twice {
+		delete(a.calls, k)
+		a.dead[k] = true
+		return
+	}
+	a.lines[k] = line
 	if sok {
 		a.strs[k] = s
 	}
@@ -323,7 +500,14 @@ func (a *pyAnalyzer) handleAssign(name, val sitter.Node) {
 	if bok {
 		a.blens[k] = b
 	}
-	if !sok && !iok && !bok {
+	if qok {
+		a.seqs[k] = q
+	}
+	if !sok && !iok && !bok && !qok {
+		if val.Kind() == "call" {
+			a.calls[k] = val // a wrapper may return it
+			return
+		}
 		a.dead[k] = true // assigned something unknown: never resolve it
 	}
 }
@@ -351,8 +535,27 @@ func (a *pyAnalyzer) qualify(n sitter.Node) string {
 	return ""
 }
 
-// canon maps a qualified path to the short form the tables below use.
-func (a *pyAnalyzer) canon(n sitter.Node) string { return pyCanon(a.qualify(n)) }
+// canon maps a qualified path to the short form the tables below use. With
+// a project index, project-module prefixes are resolved through re-exports
+// first.
+func (a *pyAnalyzer) canon(n sitter.Node) string { return pyCanon(a.resolveNode(n).path) }
+
+// resolveNode qualifies n and resolves it through the project index.
+func (a *pyAnalyzer) resolveNode(n sitter.Node) pyResolved {
+	q := a.qualify(n)
+	if a.ix == nil || q == "" {
+		return pyResolved{path: q}
+	}
+	return a.ix.resolve(q, a.mod)
+}
+
+// viaNote describes the project re-exports a resolved name went through.
+func viaNote(r pyResolved) string {
+	if len(r.via) == 0 {
+		return ""
+	}
+	return "Resolved across modules through " + strings.Join(r.via, " -> ") + "."
+}
 
 func pyCanon(q string) string {
 	if q == "" {
@@ -404,13 +607,132 @@ func (a *pyAnalyzer) evalString(n sitter.Node) (string, bool) {
 		if ch := namedChildren(n); len(ch) == 1 {
 			return a.evalString(ch[0])
 		}
-	case "identifier":
-		if k, ok := a.lookup(n); ok {
+	case "identifier", "attribute":
+		if k, ok := a.lookupRef(n); ok {
 			v, ok := a.strs[k]
 			return v, ok
 		}
+		if c, ok := a.projectConst(n); ok && c.strOK {
+			return c.str, true
+		}
 	}
 	return "", false
+}
+
+// lookupRef finds a tracked value for an identifier, or for a class
+// attribute written C.NAME, self.NAME or cls.NAME.
+func (a *pyAnalyzer) lookupRef(n sitter.Node) (pyKey, bool) {
+	switch n.Kind() {
+	case "identifier":
+		return a.lookup(n)
+	case "attribute":
+		obj, ok1 := field(n, "object")
+		at, ok2 := field(n, "attribute")
+		if !ok1 || !ok2 || obj.Kind() != "identifier" {
+			return pyKey{}, false
+		}
+		cls := a.text(obj)
+		if cls == "self" || cls == "cls" {
+			if cls = enclosingClass(n, a.src); cls == "" {
+				return pyKey{}, false
+			}
+		} else if _, imported := a.imports[cls]; imported {
+			return pyKey{}, false
+		}
+		k := pyKey{0, cls + "." + a.text(at)}
+		if a.dead[k] {
+			return k, false
+		}
+		return k, a.known(k)
+	}
+	return pyKey{}, false
+}
+
+// projectConst evaluates a name imported from another project module
+// (from .settings import ALGS; settings.ALGS; settings.Config.ALGS).
+func (a *pyAnalyzer) projectConst(n sitter.Node) (pyConst, bool) {
+	if a.ix == nil {
+		return pyConst{}, false
+	}
+	if n.Kind() == "identifier" {
+		if _, local := a.lookup(n); local || a.dead[pyKey{a.scopeOf(n), a.text(n)}] {
+			return pyConst{}, false
+		}
+	}
+	r := a.resolveNode(n)
+	if r.mod == nil || r.mod == a.mod {
+		return pyConst{}, false
+	}
+	return a.ix.constOf(r)
+}
+
+// originOf describes where the value of a name used at n was defined, for
+// notes on findings reported at the use.
+func (a *pyAnalyzer) originOf(n sitter.Node) string {
+	if k, ok := a.lookupRef(n); ok {
+		if l := a.lines[k]; l > 0 {
+			return fmt.Sprintf("%s is defined on line %d.", a.text(n), l)
+		}
+		return ""
+	}
+	if c, ok := a.projectConst(n); ok && c.module != nil {
+		return fmt.Sprintf("%s is defined in %s:%d.", a.text(n), c.module.rel, c.line)
+	}
+	return ""
+}
+
+// evalStrSeq evaluates a list, tuple or set of strings (also list(...),
+// tuple(...), set(...), frozenset(...) of one, + concatenation, python-jose
+// ALGORITHMS constants and tracked or imported names). Elements that cannot
+// be evaluated are skipped.
+func (a *pyAnalyzer) evalStrSeq(n sitter.Node) ([]string, bool) {
+	switch n.Kind() {
+	case "list", "tuple", "set":
+		var out []string
+		ch := namedChildren(n)
+		for _, c := range ch {
+			if s, ok := a.evalString(c); ok {
+				out = append(out, s)
+			} else if cn := a.canon(c); strings.HasPrefix(cn, "jose.ALGORITHMS.") {
+				out = append(out, lastPart(cn))
+			}
+		}
+		return out, len(out) > 0 || len(ch) == 0
+	case "parenthesized_expression":
+		if ch := namedChildren(n); len(ch) == 1 {
+			return a.evalStrSeq(ch[0])
+		}
+	case "binary_operator":
+		l, ok1 := field(n, "left")
+		r, ok2 := field(n, "right")
+		op, ok3 := field(n, "operator")
+		if !ok1 || !ok2 || !ok3 || (a.text(op) != "+" && a.text(op) != "|") {
+			return nil, false
+		}
+		x, ok1 := a.evalStrSeq(l)
+		y, ok2 := a.evalStrSeq(r)
+		if ok1 && ok2 {
+			return append(append([]string(nil), x...), y...), true
+		}
+	case "call":
+		fn, ok := field(n, "function")
+		pos, kw := a.args(n)
+		if ok && fn.Kind() == "identifier" && len(pos) == 1 && len(kw) == 0 {
+			switch a.text(fn) {
+			case "list", "tuple", "set", "frozenset", "sorted":
+				return a.evalStrSeq(pos[0])
+			}
+		}
+	case "identifier", "attribute":
+		if k, ok := a.lookupRef(n); ok {
+			v, ok := a.seqs[k]
+			return v, ok
+		}
+		if c, ok := a.projectConst(n); ok && c.seqOK {
+			return c.seq, true
+		}
+	}
+	return nil, false
 }
 
 // stringValue decodes a string literal. isBytes is true for b"" literals.
@@ -512,10 +834,13 @@ func (a *pyAnalyzer) evalInt(n sitter.Node) (int, bool) {
 		}
 		x, err := strconv.ParseInt(t, base, 32)
 		return int(x), err == nil
-	case "identifier":
-		if k, ok := a.lookup(n); ok {
+	case "identifier", "attribute":
+		if k, ok := a.lookupRef(n); ok {
 			v, ok := a.ints[k]
 			return v, ok
+		}
+		if c, ok := a.projectConst(n); ok && c.numOK {
+			return c.num, true
 		}
 	case "parenthesized_expression":
 		if ch := namedChildren(n); len(ch) == 1 {

@@ -51,7 +51,8 @@ const javaQuery = `
 
 // pythonQuery finds imports, simple assignments (constants, key lengths),
 // function parameters (which shadow imports and constants), calls, attribute
-// references and dictionaries (JOSE headers).
+// references, dictionaries (JOSE headers) and module-level functions (project
+// wrapper candidates).
 const pythonQuery = `
 (import_statement) @import
 (import_from_statement) @from
@@ -60,4 +61,6 @@ const pythonQuery = `
 (call function: (_) arguments: (argument_list)) @call
 (attribute) @attr
 (dictionary) @dict
+(module (function_definition) @def)
+(module (decorated_definition definition: (function_definition) @def))
 `
