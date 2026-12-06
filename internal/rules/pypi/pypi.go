@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package pypi holds the curated Python crypto-package list
-// (python-crypto-packages.yml) used for requirements*.txt, Pipfile.lock and
-// poetry.lock entries. The file is embedded in the binary. Turning an entry
+// (python-crypto-packages.yml) used for requirements*.txt, Pipfile.lock,
+// poetry.lock, uv.lock and pyproject.toml entries. The file is embedded in the binary. Turning an entry
 // into a finding is done by the Python lockfile detector.
 package pypi
 

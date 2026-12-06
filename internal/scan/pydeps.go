@@ -18,9 +18,12 @@ import (
 )
 
 // Python dependency files: requirements*.txt (and *.txt under a
-// requirements/ directory), Pipfile.lock and poetry.lock. They are collected
-// during the walk and analysed at the end, so -r includes can be followed and
-// every file is reported once.
+// requirements/ directory), Pipfile.lock, poetry.lock, uv.lock and
+// pyproject.toml. They are collected during the walk and analysed at the end,
+// so -r includes can be followed, every file is reported once, and a package
+// declared in pyproject.toml and resolved in the lockfile next to it (or, for
+// uv workspaces, in a parent directory) is reported once, on the lockfile
+// line, with the declaration in the note.
 
 // maxPyDepFiles bounds how many requirements files one scan follows through
 // -r includes.
@@ -33,6 +36,10 @@ func pyDepFormat(path string) string {
 		return "Pipfile.lock"
 	case "poetry.lock":
 		return "poetry.lock"
+	case "uv.lock":
+		return "uv.lock"
+	case "pyproject.toml":
+		return "pyproject.toml"
 	}
 	lb := strings.ToLower(base)
 	if strings.HasSuffix(lb, ".txt") && (strings.Contains(lb, "requirements") || strings.EqualFold(filepath.Base(filepath.Dir(path)), "requirements")) {
@@ -121,6 +128,12 @@ func pyDepFindings(root string, paths []string) ([]finding.Finding, error) {
 		case "poetry.lock":
 			f.deps = treesitter.ParsePoetryLock(f.body)
 			continue
+		case "uv.lock":
+			f.deps = treesitter.ParseUvLock(f.body)
+			continue
+		case "pyproject.toml":
+			f.deps = treesitter.ParsePyproject(f.body)
+			continue
 		}
 		deps, incs := treesitter.ParseRequirements(f.body)
 		f.deps = deps
@@ -152,6 +165,7 @@ func pyDepFindings(root string, paths []string) ([]finding.Finding, error) {
 			queue = append(queue, target)
 		}
 	}
+	mergeManifests(files, rootAbs, union)
 	present := map[string]map[string]bool{}
 	for _, abs := range order {
 		r := find(abs)
@@ -192,4 +206,76 @@ func readDepFile(path string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	return body, true, nil
+}
+
+// mergeManifests drops pyproject.toml entries that a lockfile resolves and
+// notes the declaration on the lockfile entry instead: the lockfile has the
+// installed version, the manifest only a specifier. The lockfile is a
+// uv.lock or poetry.lock in the manifest's directory, or a uv.lock in a
+// parent directory inside the scanned tree (uv workspaces lock all members
+// at the root).
+func mergeManifests(files map[string]*pyDepFile, rootAbs string, union func(a, b string)) {
+	keys := make([]string, 0, len(files))
+	for abs := range files {
+		keys = append(keys, abs)
+	}
+	sort.Strings(keys)
+	for _, abs := range keys {
+		f := files[abs]
+		if f.format != "pyproject.toml" || len(f.deps) == 0 {
+			continue
+		}
+		lock := findPyLock(files, filepath.Dir(abs), rootAbs)
+		if lock == nil {
+			continue
+		}
+		union(abs, lock.abs)
+		inLock := map[string][]int{}
+		for i, d := range lock.deps {
+			n := pypi.Normalize(d.Name)
+			inLock[n] = append(inLock[n], i)
+		}
+		kept := f.deps[:0]
+		for _, d := range f.deps {
+			idx, ok := inLock[pypi.Normalize(d.Name)]
+			if !ok {
+				kept = append(kept, d) // not resolved (stale lock): keep the declaration
+				continue
+			}
+			decl := fmt.Sprintf("Declared in %s:%d", f.rel, d.Line)
+			if d.Spec != "" {
+				decl += " (" + d.Spec + ")"
+			}
+			decl += "."
+			for _, i := range idx {
+				if !strings.Contains(lock.deps[i].Note, decl) {
+					lock.deps[i].Note = strings.TrimSpace(lock.deps[i].Note + " " + decl)
+				}
+			}
+		}
+		f.deps = kept
+	}
+}
+
+func findPyLock(files map[string]*pyDepFile, dir, rootAbs string) *pyDepFile {
+	if f := files[filepath.Join(dir, "uv.lock")]; f != nil {
+		return f
+	}
+	if f := files[filepath.Join(dir, "poetry.lock")]; f != nil {
+		return f
+	}
+	for dir != rootAbs {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		if r, err := filepath.Rel(rootAbs, parent); err != nil || strings.HasPrefix(r, "..") {
+			break
+		}
+		dir = parent
+		if f := files[filepath.Join(dir, "uv.lock")]; f != nil {
+			return f
+		}
+	}
+	return nil
 }

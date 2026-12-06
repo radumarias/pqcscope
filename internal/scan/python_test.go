@@ -71,7 +71,7 @@ func TestPipelinePythonExactFindings(t *testing.T) {
 	sort.Strings(want)
 	var got []string
 	for _, s := range summarise(fs) {
-		if !strings.HasPrefix(s, "treesitter/") && !strings.HasPrefix(s, "comments/") {
+		if !hasAnyPrefix(s, "treesitter/", "comments/", "uv/", "pyproject/") {
 			got = append(got, s)
 		}
 	}
@@ -141,7 +141,7 @@ func TestPyDepFormatAndDevNames(t *testing.T) {
 	t.Parallel()
 	for path, want := range map[string]string{
 		"requirements.txt": "requirements", "dev-requirements.txt": "requirements", "requirements/base.txt": "requirements",
-		"Pipfile.lock": "Pipfile.lock", "poetry.lock": "poetry.lock", "Pipfile": "", "pyproject.toml": "", "notes.txt": "",
+		"Pipfile.lock": "Pipfile.lock", "poetry.lock": "poetry.lock", "Pipfile": "", "pyproject.toml": "pyproject.toml", "uv.lock": "uv.lock", "notes.txt": "",
 		"requirements.in": "",
 	} {
 		if got := pyDepFormat(filepath.FromSlash(path)); got != want {
@@ -156,4 +156,67 @@ func TestPyDepFormatAndDevNames(t *testing.T) {
 			t.Errorf("devByName(%q) = %v, want %v", path, got, dev)
 		}
 	}
+}
+
+// pyproject.toml and uv.lock end to end: entries the lockfile resolves are
+// reported once, on the lockfile line, with the pyproject declaration in the
+// note (also for a uv workspace member whose lock is in the parent
+// directory); a declaration missing from the lock stays on pyproject.toml;
+// dev groups lower severity; a pyproject without a lock reports specifiers.
+func TestPipelinePyprojectAndUvLock(t *testing.T) {
+	t.Parallel()
+	fs := append(scanPython(t, "uv"), scanPython(t, "pyproject")...)
+	want := []string{
+		"pyproject.toml:10 python-lockfile-crypto medium", // uv/: ecdsa, not in the lock
+		"uv.lock:17 python-lockfile-crypto low",           // cryptography 44.0.1
+		"uv.lock:25 python-lockfile-crypto medium",        // paramiko (optional extra ssh)
+		"uv.lock:34 python-lockfile-crypto low",           // pyjwt (cryptography present)
+		"uv.lock:44 python-lockfile-crypto medium",        // pynacl (member)
+		"uv.lock:57 python-lockfile-crypto low",           // rsa, dependency group dev
+		"pyproject.toml:5 python-lockfile-crypto medium",  // pyproject/: pycryptodome==3.21.0
+		"pyproject.toml:6 python-lockfile-crypto low",     // cryptography, unpinned
+		"pyproject.toml:10 python-lockfile-crypto info",   // python-jose (low), optional extra test
+		"pyproject.toml:16 python-lockfile-crypto low",    // coincurve, [tool.uv] dev
+		"pyproject.toml:20 python-lockfile-crypto medium", // paramiko 3.4.0 (Poetry)
+		"pyproject.toml:21 python-lockfile-crypto high",   // pycrypto
+		"pyproject.toml:22 python-lockfile-crypto low",    // pyjwt[crypto]
+		"pyproject.toml:25 python-lockfile-crypto low",    // ecdsa, Poetry group dev
+		"pyproject.toml:28 python-lockfile-crypto low",    // pyopenssl, group main (list severity low)
+	}
+	sort.Strings(want)
+	got := summarise(fs)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("findings differ.\n got:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+	by := map[string]finding.Finding{}
+	for _, f := range scanPython(t, "uv") {
+		by[fmt.Sprintf("%s:%d", f.File, f.Line)] = f
+	}
+	for key, frag := range map[string]string{
+		"uv.lock:17": "Declared in pyproject.toml:7 (>=44).",
+		"uv.lock:44": "Declared in member/pyproject.toml:5 (>=1.5).",
+		"uv.lock:57": "Dev-only (uv.lock dependency group dev)",
+		"uv.lock:25": "uv.lock: paramiko 3.5.0.",
+	} {
+		if m := by[key].Message; !strings.Contains(m, frag) {
+			t.Errorf("%s: want %q in %q", key, frag, m)
+		}
+	}
+	// Scanning the manifest alone reports its declarations.
+	one, err := DirWithOptions(filepath.Join(fixturesRoot(t), "python", "uv", "member", "pyproject.toml"), mustRules(t), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := summarise(one); strings.Join(got, "|") != "pyproject.toml:5 python-lockfile-crypto medium" {
+		t.Fatalf("single manifest: %v", got)
+	}
+}
+
+func hasAnyPrefix(s string, prefixes ...string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }

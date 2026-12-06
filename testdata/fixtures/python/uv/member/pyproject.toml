@@ -1,0 +1,5 @@
+# uv workspace member, locked by ../uv.lock (pqcscope fixture). Not production code.
+[project]
+name = "uvmember"
+version = "0.1.0"
+dependencies = ["pynacl>=1.5"]

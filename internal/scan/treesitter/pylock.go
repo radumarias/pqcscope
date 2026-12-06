@@ -17,8 +17,8 @@ import (
 	"github.com/radumarias/pqcscope/internal/severity"
 )
 
-// Python dependency files: requirements*.txt, Pipfile.lock and poetry.lock,
-// matched against the curated list in internal/rules/pypi. Plain Go (no
+// Python dependency files: requirements*.txt, Pipfile.lock and poetry.lock
+// (pyproject.toml and uv.lock are parsed in pyproject.go), matched against the curated list in internal/rules/pypi. Plain Go (no
 // tree-sitter), so it works with and without cgo.
 
 const rulePyLockfile = "python-lockfile-crypto"
@@ -31,6 +31,7 @@ type PyDep struct {
 	Extras  []string // requested extras (requirements files only)
 	Line    int
 	Dev     string // non-empty when the entry is dev-only: why
+	Note    string // appended to the finding (e.g. "Declared in pyproject.toml:12.")
 }
 
 // PyInclude is a -r / -c reference in a requirements file.
@@ -302,7 +303,7 @@ func (l lineIndex) line(off int) int {
 
 // PyDepOptions carries what AnalyzePyDeps needs beyond the entries.
 type PyDepOptions struct {
-	Format  string          // "requirements", "Pipfile.lock", "poetry.lock"
+	Format  string          // "requirements", "Pipfile.lock", "poetry.lock", "pyproject.toml", "uv.lock"
 	Present map[string]bool // normalised names in the same file or include tree
 	Note    string          // appended to every finding (e.g. "Included from requirements.txt:3.")
 	DevFile string          // non-empty when the whole file is dev-only by name
@@ -366,10 +367,17 @@ func AnalyzePyDeps(path string, src []byte, deps []PyDep, opt PyDepOptions) []fi
 		if dev != "" {
 			note += " Dev-only (" + dev + "), severity lowered."
 		}
+		if d.Note != "" {
+			note += " " + d.Note
+		}
 		if opt.Note != "" {
 			note += " " + opt.Note
 		}
-		note += " Lockfile presence only: see source findings for actual use. Source: " + r.Source
+		if opt.Format == "pyproject.toml" {
+			note += " Declared dependency only: see source findings for actual use. Source: " + r.Source
+		} else {
+			note += " Lockfile presence only: see source findings for actual use. Source: " + r.Source
+		}
 		col := 1
 		if d.Line-1 < len(lines) && d.Line >= 1 {
 			col = len(lines[d.Line-1]) - len(strings.TrimLeft(lines[d.Line-1], " \t")) + 1
