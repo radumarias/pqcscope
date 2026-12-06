@@ -1,0 +1,73 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# On-demand pqcscope scan of this repository (dogfooding the composite Action).
+name: pqcscope scan
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: Path to scan, relative to the repository root ("." scans everything)
+        required: false
+        default: "."
+      fail-on:
+        description: Fail the job on findings at or above this severity
+        required: false
+        default: high
+        type: choice
+        options: [low, medium, high]
+      upload-sarif:
+        description: Upload SARIF to GitHub code scanning
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: pqcscope (${{ inputs.path }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan (SARIF)
+        id: sarif
+        uses: ./
+        with:
+          path: ${{ inputs.path }}
+          format: sarif
+          output: pqcscope.sarif
+          fail-on: ${{ inputs.fail-on }}
+
+      - name: Scan (CycloneDX CBOM)
+        if: always()
+        uses: ./
+        with:
+          path: ${{ inputs.path }}
+          format: cbom
+          output: pqcscope.cdx.json
+          fail-on: ${{ inputs.fail-on }}
+
+      - name: Upload SARIF to code scanning
+        if: always() && inputs.upload-sarif && hashFiles('pqcscope.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: pqcscope.sarif
+          category: pqcscope
+
+      - name: Upload reports as artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pqcscope-reports
+          path: |
+            pqcscope.sarif
+            pqcscope.cdx.json
+          if-no-files-found: warn
