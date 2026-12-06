@@ -1,0 +1,28 @@
+# Poetry and PEP 621 / PEP 735 declarations without a lockfile (pqcscope fixture). Not production code.
+[project]
+name = "declared"
+dependencies = [
+  'pycryptodome==3.21.0 ; python_version >= "3.9"',
+  "cryptography",
+]
+
+[project.optional-dependencies]
+test = ["python-jose>=3.3"]
+
+[dependency-groups]
+typing = ["types-cryptography"]
+
+[tool.uv]
+dev-dependencies = ["coincurve>=20"]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+paramiko = "3.4.0"
+pycrypto = { version = "^2.6", optional = true }
+pyjwt = { version = "^2.8", extras = ["crypto"] }
+
+[tool.poetry.group.dev.dependencies]
+ecdsa = "*"
+
+[tool.poetry.group.main.dependencies]
+pyopenssl = ">=24"

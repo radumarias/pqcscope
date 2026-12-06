@@ -38,6 +38,10 @@ type Options struct {
 	// rust, config). Empty means every supported language. Use ParseLanguages to
 	// normalise user input.
 	Languages []string
+
+	// pyIndex is the project symbol table for the Python detector, built
+	// by DirWithOptions (cgo builds only).
+	pyIndex *treesitter.PyIndex
 }
 
 // ParseLanguages normalises a --lang value such as "java,ts" into canonical
@@ -109,7 +113,14 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return nil, err
 	}
 	var locks []lockFile
+	var pyDeps []string
 	if !info.IsDir() {
+		if pyDepFormat(root) != "" {
+			if !opts.wants("python") {
+				return nil, nil
+			}
+			return pyDepFindings(filepath.Dir(root), []string{root})
+		}
 		if isCargoLock(root) {
 			if opts.wants("rust") {
 				if lf, ok, err := readLock(root, filepath.Dir(root)); err != nil {
@@ -127,6 +138,9 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return f, nil
 	}
 
+	if treesitter.Available && opts.wants("python") {
+		opts.pyIndex = buildPyIndex(root)
+	}
 	var out []finding.Finding
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -153,6 +167,12 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 			}
 			return nil
 		}
+		if pyDepFormat(path) != "" {
+			if opts.wants("python") {
+				pyDeps = append(pyDeps, path)
+			}
+			return nil
+		}
 		hits, err := scanFile(path, root, loaded, opts)
 		if err != nil {
 			return err
@@ -163,7 +183,15 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if err != nil {
 		return out, err
 	}
-	return lockFindings(out, locks), nil
+	out = lockFindings(out, locks)
+	if len(pyDeps) > 0 {
+		py, err := pyDepFindings(root, pyDeps)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, py...)
+	}
+	return out, nil
 }
 
 func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
@@ -199,10 +227,14 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if !runLang {
 		return out, nil
 	}
-	// Language detectors. Rust, Go and Java go through the tree-sitter layer
-	// (internal/scan/treesitter); Java keeps the lexer + regex detector as a
-	// fallback and the two are merged by mergeJava. go.mod and Cargo.toml are
-	// read by line-based manifest checks.
+	// Language detectors. Rust, Go, Java and Python go through the tree-sitter
+	// layer (internal/scan/treesitter); Java keeps the lexer + regex detector
+	// as a fallback and the two are merged by mergeJava. Python keeps the YAML
+	// substring rules as its fallback: with cgo the tree-sitter detector
+	// supersedes python-rsa-generate-private-key (same rule ID) and any other
+	// YAML hit on a line it already reported is dropped below; without cgo the
+	// YAML rules run alone. go.mod and Cargo.toml are read by line-based
+	// manifest checks.
 	var lf []finding.Finding
 	switch lang {
 	case "java":
@@ -213,6 +245,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		} else {
 			lf = treesitter.AnalyzeGo(rel, body)
 		}
+	case "python":
+		lf = treesitter.AnalyzePythonProject(rel, body, opts.pyIndex)
 	case "rust":
 		if filepath.Base(path) == "Cargo.toml" {
 			lf = treesitter.AnalyzeCargo(rel, body)
@@ -235,6 +269,15 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return out, nil
 	}
 	lines := strings.Split(string(body), "\n")
+	// Python lines are matched against a lexed view (pylex.go): comments and
+	// docstrings never match, and a pattern without a quote character never
+	// matches inside a string literal. Snippets come from the original lines.
+	codeLines, textLines := lines, lines
+	if lang == "python" {
+		code, text := pyMask(body)
+		codeLines = strings.Split(string(code), "\n")
+		textLines = strings.Split(string(text), "\n")
+	}
 	for _, rule := range loaded {
 		if !languageMatch(rule.Language, lang) {
 			continue
@@ -245,8 +288,12 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		if rule.Pattern == "" {
 			continue
 		}
+		view := codeLines
+		if strings.ContainsAny(rule.Pattern, `"'`) {
+			view = textLines
+		}
 		for i, line := range lines {
-			col := strings.Index(line, rule.Pattern)
+			col := strings.Index(view[i], rule.Pattern)
 			if col < 0 {
 				continue
 			}
@@ -303,8 +350,9 @@ func languageFor(path string) string {
 // replaces (it emits the same rule IDs without matching comments or strings).
 // They still run in CGO_ENABLED=0 builds, where the tree-sitter layer is absent.
 var supersededRules = map[string]bool{
-	"go-rsa-generate-key":      true,
-	"rust-rsa-private-key-new": true,
+	"go-rsa-generate-key":             true,
+	"rust-rsa-private-key-new":        true,
+	"python-rsa-generate-private-key": true,
 }
 
 func isManifest(path string) bool {
@@ -472,4 +520,65 @@ func findCargoLock(manifest, root string) []byte {
 		}
 		dir = filepath.Dir(dir)
 	}
+}
+
+// maxPyIndexFiles bounds how many Python files the project symbol table
+// covers; a larger tree is analysed file by file without cross-file tracking.
+const maxPyIndexFiles = 20000
+
+// buildPyIndex reads the Python files under root (same filters as the scan)
+// and builds the project symbol table in two passes: imports and constants,
+// then wrapper functions.
+func buildPyIndex(root string) *treesitter.PyIndex {
+	type src struct {
+		rel  string
+		body []byte
+	}
+	var files []src
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if _, skip := skipDirs[d.Name()]; skip {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 || languageFor(path) != "python" || filepath.Base(path) == "go.mod" {
+			return nil
+		}
+		if len(files) >= maxPyIndexFiles {
+			return filepath.SkipAll
+		}
+		body, err := os.ReadFile(path)
+		if err != nil || len(body) > maxFileBytes || bytes.IndexByte(body, 0) >= 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		files = append(files, src{filepath.ToSlash(rel), body})
+		return nil
+	})
+	if len(files) < 2 {
+		return nil
+	}
+	rels := make([]string, len(files))
+	for i, f := range files {
+		rels[i] = f.rel
+	}
+	rootName := filepath.Base(root)
+	if abs, err := filepath.Abs(root); err == nil {
+		rootName = filepath.Base(abs)
+	}
+	ix := treesitter.NewPyIndex(rootName, rels)
+	for _, f := range files {
+		ix.Add(f.rel, f.body)
+	}
+	for _, f := range files {
+		ix.AddWrappers(f.rel, f.body)
+	}
+	return ix
 }

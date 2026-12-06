@@ -18,3 +18,15 @@ func AnalyzeGo(path string, src []byte) []finding.Finding { return nil }
 
 // AnalyzeJava is a no-op without cgo.
 func AnalyzeJava(path string, src []byte) []finding.Finding { return nil }
+
+// AnalyzePython is a no-op without cgo.
+func AnalyzePython(path string, src []byte) []finding.Finding { return nil }
+
+// AnalyzePythonProject is a no-op without cgo.
+func AnalyzePythonProject(path string, src []byte, ix *PyIndex) []finding.Finding { return nil }
+
+// Add is a no-op without cgo.
+func (ix *PyIndex) Add(rel string, src []byte) {}
+
+// AddWrappers is a no-op without cgo.
+func (ix *PyIndex) AddWrappers(rel string, src []byte) {}

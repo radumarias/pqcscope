@@ -15,6 +15,7 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	tsgo "github.com/tree-sitter/tree-sitter-go/bindings/go"
 	tsjava "github.com/tree-sitter/tree-sitter-java/bindings/go"
+	tspython "github.com/tree-sitter/tree-sitter-python/bindings/go"
 	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 
 	"github.com/radumarias/pqcscope/internal/finding"
@@ -53,9 +54,10 @@ func (g *grammar) load() error {
 }
 
 var (
-	rustGrammar = &grammar{name: "rust", ptr: tsrust.Language, source: rustQuery}
-	goGrammar   = &grammar{name: "go", ptr: tsgo.Language, source: goQuery}
-	javaGrammar = &grammar{name: "java", ptr: tsjava.Language, source: javaQuery}
+	rustGrammar   = &grammar{name: "rust", ptr: tsrust.Language, source: rustQuery}
+	goGrammar     = &grammar{name: "go", ptr: tsgo.Language, source: goQuery}
+	javaGrammar   = &grammar{name: "java", ptr: tsjava.Language, source: javaQuery}
+	pythonGrammar = &grammar{name: "python", ptr: tspython.Language, source: pythonQuery}
 )
 
 // match is one query match with its captures keyed by name. Matches are
@@ -134,6 +136,7 @@ type rec struct {
 	line, col                 int
 	note                      string
 	hidden                    bool
+	start                     uint // start byte of the reported node
 }
 
 func newCollector(path, lang string, src []byte) *collector {
@@ -155,7 +158,7 @@ func (c *collector) add(rule, title, api, library string, cls cat.Class, n sitte
 	if idx, ok := c.seen[key]; ok {
 		return idx
 	}
-	c.recs = append(c.recs, &rec{rule: rule, title: title, api: api, library: library, cls: cls, line: line, col: col})
+	c.recs = append(c.recs, &rec{rule: rule, title: title, api: api, library: library, cls: cls, line: line, col: col, start: n.StartByte()})
 	c.seen[key] = len(c.recs) - 1
 	return len(c.recs) - 1
 }

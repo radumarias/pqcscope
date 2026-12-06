@@ -1,0 +1,25 @@
+# uv project (pqcscope fixture). Not production code.
+[project]
+name = "uvdemo"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "cryptography>=44",
+    "pyjwt[crypto]>=2.8",
+    "requests>=2",
+    "ecdsa>=0.19",  # declared but missing from the lock (stale): kept here
+]
+
+[project.optional-dependencies]
+ssh = ["paramiko>=3.4"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "rsa>=4.9",
+    { include-group = "lint" },
+]
+lint = ["ruff"]
+
+[tool.uv.workspace]
+members = ["member"]

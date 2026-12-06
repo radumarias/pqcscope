@@ -1,0 +1,15 @@
+# Application requirements (pqcscope fixture).
+-r requirements/base.txt
+-c constraints.txt
+--index-url https://pypi.org/simple
+
+cryptography==41.0.7 \
+    --hash=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+    --hash=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+PyJWT[crypto]>=2.8  # JWT with RS256 support
+requests==2.32.3
+pycrypto==2.6.1 ; python_version < "3.0"
+ecdsa
+rsa==4.9
+rsa==4.9  # duplicate entry: reported once
+django>=4.2,<5
