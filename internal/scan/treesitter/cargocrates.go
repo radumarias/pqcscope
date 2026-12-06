@@ -260,6 +260,7 @@ func AnalyzeCargoLock(path string, src []byte) []LockHit {
 	}
 	adj, depNames := lockGraph(pkgs)
 	dist := lockBFS(pkgs, adj)
+	preds := lockPreds(adj)
 	var out []LockHit
 	for i, p := range pkgs {
 		if p.Source == "" {
@@ -281,7 +282,7 @@ func AnalyzeCargoLock(path string, src []byte) []LockHit {
 		case dist[i] < 0:
 			note = fmt.Sprintf("Cargo.lock: %s %s, not reachable from a workspace crate.", p.Name, p.Version)
 		default:
-			chain := lockChain(pkgs, adj, dist, i)
+			chain := lockChain(pkgs, preds, dist, i)
 			direct = len(chain) == 2
 			if direct {
 				note = fmt.Sprintf("Cargo.lock: %s %s, direct dependency of %s.", p.Name, p.Version, chain[0])
@@ -388,17 +389,23 @@ func lockBFS(pkgs []lockPkg, adj [][]int) (dist []int) {
 	return dist
 }
 
-// lockChain renders the shortest path to package i, root first. Among equally
-// short paths it prefers the one that runs through other curated crypto
-// crates (iroh → rustls → ring over iroh → noq-proto → ring), which is the
-// more informative explanation of why the crate is there.
-func lockChain(pkgs []lockPkg, adj [][]int, dist []int, i int) []string {
-	preds := make([][]int, len(pkgs))
+// lockPreds inverts the dependency graph: preds[v] lists the packages that
+// depend on v.
+func lockPreds(adj [][]int) [][]int {
+	preds := make([][]int, len(adj))
 	for u, vs := range adj {
 		for _, v := range vs {
 			preds[v] = append(preds[v], u)
 		}
 	}
+	return preds
+}
+
+// lockChain renders the shortest path to package i, root first. Among equally
+// short paths it prefers the one that runs through other curated crypto
+// crates (iroh → rustls → ring over iroh → noq-proto → ring), which is the
+// more informative explanation of why the crate is there.
+func lockChain(pkgs []lockPkg, preds [][]int, dist []int, i int) []string {
 	var rev []string
 	for j := i; j >= 0; {
 		rev = append(rev, pkgs[j].Name)

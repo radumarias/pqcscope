@@ -12,10 +12,17 @@ import (
 // positions) and understands what those files use: tables, arrays of tables,
 // dotted and quoted keys, basic and literal strings (also multi-line), arrays
 // and inline tables that span several lines, and comments. Values are string,
-// bool, []any, map[string]any or tomlRaw (numbers, dates). Malformed input is
-// skipped line by line instead of failing the whole file.
+// bool, []any, map[string]any or tomlRaw (numbers, dates). A malformed line is
+// skipped instead of failing the whole file; an unterminated array, inline
+// table or multi-line string ends parsing at that point, and nesting deeper
+// than maxTOMLDepth is rejected so hostile input cannot exhaust the stack.
 
 type tomlRaw string
+
+// maxTOMLDepth bounds array and inline-table nesting. Cargo files nest a few
+// levels at most; the limit keeps the recursive reader from overflowing the
+// goroutine stack on a crafted file.
+const maxTOMLDepth = 64
 
 type tomlEntry struct {
 	Key   []string // dotted key parts
@@ -31,9 +38,10 @@ type tomlTable struct {
 }
 
 type tomlParser struct {
-	s    string
-	pos  int
-	line int
+	s     string
+	pos   int
+	line  int
+	depth int // current array / inline-table nesting
 }
 
 func parseTOML(src string) []tomlTable {
@@ -353,6 +361,11 @@ func (p *tomlParser) literalString() (string, bool) {
 }
 
 func (p *tomlParser) array() (any, bool) {
+	if p.depth >= maxTOMLDepth {
+		return nil, false
+	}
+	p.depth++
+	defer func() { p.depth-- }()
 	p.pos++ // [
 	out := []any{}
 	for {
@@ -377,6 +390,11 @@ func (p *tomlParser) array() (any, bool) {
 }
 
 func (p *tomlParser) inlineTable() (any, bool) {
+	if p.depth >= maxTOMLDepth {
+		return nil, false
+	}
+	p.depth++
+	defer func() { p.depth-- }()
 	p.pos++ // {
 	out := map[string]any{}
 	for {
