@@ -61,17 +61,17 @@ func TestPipelinePythonExactFindings(t *testing.T) {
 			"rsa_keygen.py:6 python-rsa-generate-private-key high",
 		)
 	} else {
-		// YAML substring fallback: it matches the comment on line 19 too.
+		// YAML substring fallback over the lexed view (pylex.go): the
+		// comment on line 19 is not matched.
 		want = append(want,
 			"project/app.py:8 python-rsa-generate-private-key medium",
-			"project/app.py:19 python-rsa-generate-private-key medium",
 			"rsa_keygen.py:6 python-rsa-generate-private-key medium",
 		)
 	}
 	sort.Strings(want)
 	var got []string
 	for _, s := range summarise(fs) {
-		if !strings.HasPrefix(s, "treesitter/") {
+		if !strings.HasPrefix(s, "treesitter/") && !strings.HasPrefix(s, "comments/") {
 			got = append(got, s)
 		}
 	}

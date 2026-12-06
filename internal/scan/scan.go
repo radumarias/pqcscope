@@ -262,6 +262,15 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return out, nil
 	}
 	lines := strings.Split(string(body), "\n")
+	// Python lines are matched against a lexed view (pylex.go): comments and
+	// docstrings never match, and a pattern without a quote character never
+	// matches inside a string literal. Snippets come from the original lines.
+	codeLines, textLines := lines, lines
+	if lang == "python" {
+		code, text := pyMask(body)
+		codeLines = strings.Split(string(code), "\n")
+		textLines = strings.Split(string(text), "\n")
+	}
 	for _, rule := range loaded {
 		if !languageMatch(rule.Language, lang) {
 			continue
@@ -272,8 +281,12 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		if rule.Pattern == "" {
 			continue
 		}
+		view := codeLines
+		if strings.ContainsAny(rule.Pattern, `"'`) {
+			view = textLines
+		}
 		for i, line := range lines {
-			col := strings.Index(line, rule.Pattern)
+			col := strings.Index(view[i], rule.Pattern)
 			if col < 0 {
 				continue
 			}
