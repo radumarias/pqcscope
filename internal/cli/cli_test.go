@@ -212,3 +212,45 @@ func TestScanLangRustAndGo(t *testing.T) {
 		}
 	}
 }
+
+func TestScanRejectsGitURLAndMissingPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		target string
+		want   []string
+	}{
+		{"https://github.com/radumarias/syncoxiders", []string{"git URL", "git clone https://github.com/radumarias/syncoxiders"}},
+		{"git@github.com:radumarias/syncoxiders.git", []string{"git URL", "git clone"}},
+		{"ssh://git@github.com/radumarias/syncoxiders.git", []string{"git URL"}},
+		{filepath.Join(t.TempDir(), "does-not-exist"), []string{"does not exist"}},
+	} {
+		cmd := NewRoot()
+		cmd.SetOut(new(bytes.Buffer))
+		cmd.SetErr(new(bytes.Buffer))
+		cmd.SetArgs([]string{"scan", tc.target})
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatalf("%s: expected an error", tc.target)
+		}
+		if _, isExit := err.(*ExitError); isExit {
+			t.Errorf("%s: a bad target is a plain error (exit 1), got %T", tc.target, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q lacks %q", tc.target, err.Error(), w)
+			}
+		}
+	}
+}
+
+func TestScanExistingPathWithURLLookingNameIsAllowed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cmd := NewRoot()
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"scan", dir})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("scanning an empty directory: %v", err)
+	}
+}

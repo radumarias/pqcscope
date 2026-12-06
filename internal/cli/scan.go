@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,6 +36,9 @@ func newScanCmd() *cobra.Command {
 		Short: "Scan a path for quantum-vulnerable cryptography",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := checkScanTarget(args[0]); err != nil {
+				return err
+			}
 			loaded, err := rules.Load(rulesDir)
 			if err != nil {
 				return err
@@ -75,6 +79,26 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
 	return cmd
+}
+
+var gitURLRe = regexp.MustCompile(`^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|git@[^:/\s]+:)`)
+
+// checkScanTarget rejects what scan cannot read, with a message: git URLs
+// (scan takes a local path) and paths that do not exist.
+func checkScanTarget(target string) error {
+	if _, err := os.Stat(target); err == nil {
+		return nil
+	}
+	if gitURLRe.MatchString(target) {
+		return fmt.Errorf("%q is a URL: pqcscope scan takes a local path, not a git URL; clone the repository first (git clone %s) and scan the clone", target, target)
+	}
+	if _, err := os.Stat(target); err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("path %q does not exist", target)
+		}
+		return fmt.Errorf("cannot read %q: %w", target, err)
+	}
+	return nil
 }
 
 func render(format, root string, findings []finding.Finding) ([]byte, error) {
