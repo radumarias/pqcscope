@@ -1,0 +1,221 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Curated Python crypto packages, matched against requirements*.txt,
+# Pipfile.lock and poetry.lock entries. Names are PEP 503-normalised
+# (lower case, runs of - _ . become -).
+#
+# A lockfile entry only proves that a package is installed, not how it is
+# used, so most entries are inventory: severity low or medium, never critical.
+# Source findings from the tree-sitter Python detector carry the real
+# severity. Entries are reported once per file, package and version.
+#
+# verdict:  quantum-vulnerable | classical-broken | classical-weak | acceptable
+# severity: overrides the verdict's default severity (lockfile findings are
+#           capped at high; hash primitives at medium; dev-only entries are
+#           lowered by one step).
+# inventory: true renders "<algorithm>: <why>" instead of the quantum-
+#           vulnerable template, because the package is a general library.
+# requires-any / extras: report only when one of these packages is in the
+#           same file (or the include tree of a requirements file), or the
+#           requirement names one of these extras (pyjwt[crypto]).
+# variants: first match wins; `versions` uses the same comparators as the
+#           Rust crate list (<, <=, >, >=, =). An unpinned requirement has no
+#           version and matches only variants without a gate. Gates are only
+#           added where an official changelog was checked; `source` names it.
+# recommendation: free text, or $KEM $SIG $CURVE $AES $SHA.
+
+packages:
+  - name: cryptography
+    algorithm: "cryptography (RSA, ECDSA/ECDH, Ed25519/X25519, DH, DSA available)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: low
+    recommendation: "cryptography 48.0.0 or later and its ML-KEM / ML-DSA modules (hybrid with X25519 / Ed25519 during the transition)"
+    why: "general crypto library; version not pinned, so post-quantum support is unknown (ML-KEM and ML-DSA are in the official wheels from 48.0.0)."
+    source: https://cryptography.io/en/latest/changelog/
+    variants:
+      - versions: "<47.0.0"
+        why: "cryptography {version} has no ML-KEM or ML-DSA API (added in 47.0.0 for AWS-LC / BoringSSL builds, and usable from the official OpenSSL wheels from 48.0.0)."
+      - versions: ">=47.0.0 <48.0.0"
+        why: "cryptography {version} has ML-KEM and ML-DSA modules only when built against AWS-LC or BoringSSL; the official OpenSSL wheels gained them in 48.0.0."
+      - versions: ">=48.0.0"
+        severity: info
+        why: "cryptography {version} ships ML-KEM and ML-DSA (OpenSSL 3.5+ wheels); classical algorithms are still available, so check the source findings."
+
+  - name: pycryptodome
+    algorithm: "pycryptodome (RSA, ECC, DSA, ElGamal, MD5, SHA-1, DES available)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: medium
+    recommendation: $KEM
+    why: "general crypto library whose public-key algorithms are classical; post-quantum support: unknown (not checked)."
+    source: https://www.pycryptodome.org/src/changelog
+
+  - name: pycryptodomex
+    algorithm: "pycryptodomex (RSA, ECC, DSA, ElGamal, MD5, SHA-1, DES available)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: medium
+    recommendation: $KEM
+    why: "pycryptodome under the Cryptodome namespace; public-key algorithms are classical; post-quantum support: unknown (not checked)."
+    source: https://www.pycryptodome.org/src/changelog
+
+  - name: pycrypto
+    algorithm: "PyCrypto (unmaintained; RSA, DSA, ElGamal, MD5, SHA-1, DES)"
+    primitive: pke
+    oid: RSA
+    verdict: classical-broken
+    priority: classical
+    severity: high
+    recommendation: "pycryptodome or cryptography, then post-quantum algorithms"
+    why: "PyCrypto is unmaintained: its last release, 2.6.1, was uploaded to PyPI in 2014, so later vulnerabilities are not fixed."
+    source: https://pypi.org/project/pycrypto/#history
+
+  - name: rsa
+    algorithm: "python-rsa (RSA)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "a pure-Python RSA implementation; it has no other algorithm."
+    source: https://pypi.org/project/rsa/
+
+  - name: ecdsa
+    algorithm: "python-ecdsa (ECDSA, ECDH, EdDSA)"
+    primitive: signature
+    oid: ECDSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "a pure-Python elliptic-curve library; its SigningKey default curve is NIST192p."
+    source: https://github.com/tlsfuzzer/python-ecdsa/blob/master/src/ecdsa/keys.py
+
+  - name: pyjwt
+    algorithm: "PyJWT with cryptography (RS*, PS*, ES*, EdDSA available)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "JWT library; the asymmetric algorithms are enabled by the crypto extra (cryptography). HS* tokens are not a post-quantum concern."
+    requires-any: [cryptography]
+    extras: [crypto]
+    source: https://github.com/jpadilla/pyjwt/blob/master/pyproject.toml
+
+  - name: python-jose
+    algorithm: "python-jose (RS*, PS*, ES* available)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "JOSE library with RSA and EC signature backends."
+    source: https://pypi.org/project/python-jose/
+
+  - name: jwcrypto
+    algorithm: "jwcrypto (RSA, EC, OKP keys and JWS/JWE algorithms)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "JOSE library built on cryptography."
+    source: https://pypi.org/project/jwcrypto/
+
+  - name: authlib
+    algorithm: "Authlib JOSE (RS*, PS*, ES*, EdDSA available)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "OAuth / JOSE library; asymmetric JWS needs cryptography."
+    requires-any: [cryptography]
+    source: https://pypi.org/project/Authlib/
+
+  - name: paramiko
+    algorithm: "paramiko SSH (RSA, ECDSA, Ed25519 keys)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: key-exchange
+    severity: medium
+    recommendation: "an SSH stack with mlkem768x25519-sha256 or sntrup761x25519-sha512 key exchange"
+    why: "SSH library whose key types are quantum-vulnerable; post-quantum key exchange support: unknown (not checked)."
+    source: https://www.paramiko.org/changelog.html
+
+  - name: pyopenssl
+    algorithm: "pyOpenSSL (TLS and X.509 through OpenSSL)"
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: low
+    recommendation: $KEM
+    why: "OpenSSL bindings; hybrid key exchange depends on the linked OpenSSL (3.5+ offers X25519MLKEM768) and on curve settings in code."
+    source: https://pypi.org/project/pyOpenSSL/
+
+  - name: pynacl
+    algorithm: "PyNaCl (X25519, Ed25519)"
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    severity: medium
+    recommendation: $CURVE
+    why: "libsodium bindings; Box / SealedBox use X25519 and signing uses Ed25519."
+    source: https://pynacl.readthedocs.io/
+
+  - name: m2crypto
+    algorithm: "M2Crypto (OpenSSL bindings: RSA, DSA, EC, TLS)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: low
+    recommendation: $KEM
+    why: "OpenSSL wrapper exposing classical public-key algorithms."
+    source: https://pypi.org/project/M2Crypto/
+
+  - name: coincurve
+    algorithm: "coincurve (secp256k1)"
+    primitive: signature
+    oid: SECP256K1
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "libsecp256k1 bindings (ECDSA / Schnorr over secp256k1)."
+    source: https://pypi.org/project/coincurve/
+
+  - name: liboqs-python
+    algorithm: "liboqs-python (ML-KEM, ML-DSA, SLH-DSA and other post-quantum algorithms)"
+    primitive: kem
+    oid: ML-KEM-768
+    verdict: acceptable
+    why: "Open Quantum Safe bindings (import name oqs). Note: the PyPI package named oqs is an unrelated project."
+    source: https://github.com/open-quantum-safe/liboqs-python

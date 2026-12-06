@@ -1,0 +1,4 @@
+# Included from ../requirements.txt
+paramiko==3.4.0
+PyNaCl~=1.5
+-r ../shared/crypto.in

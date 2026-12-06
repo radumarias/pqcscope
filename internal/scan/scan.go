@@ -109,7 +109,14 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return nil, err
 	}
 	var locks []lockFile
+	var pyDeps []string
 	if !info.IsDir() {
+		if pyDepFormat(root) != "" {
+			if !opts.wants("python") {
+				return nil, nil
+			}
+			return pyDepFindings(filepath.Dir(root), []string{root})
+		}
 		if isCargoLock(root) {
 			if opts.wants("rust") {
 				if lf, ok, err := readLock(root, filepath.Dir(root)); err != nil {
@@ -153,6 +160,12 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 			}
 			return nil
 		}
+		if pyDepFormat(path) != "" {
+			if opts.wants("python") {
+				pyDeps = append(pyDeps, path)
+			}
+			return nil
+		}
 		hits, err := scanFile(path, root, loaded, opts)
 		if err != nil {
 			return err
@@ -163,7 +176,15 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if err != nil {
 		return out, err
 	}
-	return lockFindings(out, locks), nil
+	out = lockFindings(out, locks)
+	if len(pyDeps) > 0 {
+		py, err := pyDepFindings(root, pyDeps)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, py...)
+	}
+	return out, nil
 }
 
 func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
@@ -199,10 +220,14 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if !runLang {
 		return out, nil
 	}
-	// Language detectors. Rust, Go and Java go through the tree-sitter layer
-	// (internal/scan/treesitter); Java keeps the lexer + regex detector as a
-	// fallback and the two are merged by mergeJava. go.mod and Cargo.toml are
-	// read by line-based manifest checks.
+	// Language detectors. Rust, Go, Java and Python go through the tree-sitter
+	// layer (internal/scan/treesitter); Java keeps the lexer + regex detector
+	// as a fallback and the two are merged by mergeJava. Python keeps the YAML
+	// substring rules as its fallback: with cgo the tree-sitter detector
+	// supersedes python-rsa-generate-private-key (same rule ID) and any other
+	// YAML hit on a line it already reported is dropped below; without cgo the
+	// YAML rules run alone. go.mod and Cargo.toml are read by line-based
+	// manifest checks.
 	var lf []finding.Finding
 	switch lang {
 	case "java":
@@ -213,6 +238,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		} else {
 			lf = treesitter.AnalyzeGo(rel, body)
 		}
+	case "python":
+		lf = treesitter.AnalyzePython(rel, body)
 	case "rust":
 		if filepath.Base(path) == "Cargo.toml" {
 			lf = treesitter.AnalyzeCargo(rel, body)
@@ -303,8 +330,9 @@ func languageFor(path string) string {
 // replaces (it emits the same rule IDs without matching comments or strings).
 // They still run in CGO_ENABLED=0 builds, where the tree-sitter layer is absent.
 var supersededRules = map[string]bool{
-	"go-rsa-generate-key":      true,
-	"rust-rsa-private-key-new": true,
+	"go-rsa-generate-key":             true,
+	"rust-rsa-private-key-new":        true,
+	"python-rsa-generate-private-key": true,
 }
 
 func isManifest(path string) bool {

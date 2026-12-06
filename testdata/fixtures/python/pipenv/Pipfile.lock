@@ -1,0 +1,45 @@
+{
+    "_meta": {
+        "hash": {
+            "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "pipfile-spec": 6,
+        "requires": {
+            "python_version": "3.12"
+        },
+        "sources": [
+            {
+                "name": "pypi",
+                "url": "https://pypi.org/simple",
+                "verify_ssl": true
+            }
+        ]
+    },
+    "default": {
+        "cryptography": {
+            "hashes": [
+                "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+            ],
+            "markers": "python_version >= '3.7'",
+            "version": "==48.0.1"
+        },
+        "python-jose": {
+            "extras": [
+                "cryptography"
+            ],
+            "hashes": [],
+            "version": "==3.3.0"
+        },
+        "requests": {
+            "version": "==2.32.3"
+        }
+    },
+    "develop": {
+        "ecdsa": {
+            "version": "==0.19.0"
+        },
+        "cryptography": {
+            "version": "==48.0.1"
+        }
+    }
+}
