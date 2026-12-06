@@ -1,0 +1,18 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-yaml-des-cipher
+language: node
+library: node:crypto
+primitive: block-cipher
+quantum: classical
+severity: high
+priority: classical
+oid: 1.3.14.3.2.7
+title: DES / 3DES cipher with node:crypto
+description: >
+  crypto.createCipheriv with a des cipher uses DES or 3DES (56-bit keys or 64-bit blocks).
+  Substring fallback for builds without cgo; with cgo the tree-sitter
+  Node detector reports this under its own rule IDs.
+pattern: "createCipheriv('des"
+remediation: node-cipher-use-aes256-gcm

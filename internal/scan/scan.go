@@ -233,8 +233,9 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	// substring rules as its fallback: with cgo the tree-sitter detector
 	// supersedes python-rsa-generate-private-key (same rule ID) and any other
 	// YAML hit on a line it already reported is dropped below; without cgo the
-	// YAML rules run alone. Node (TypeScript/JavaScript) supersedes its two
-	// YAML rules the same way. go.mod and Cargo.toml are read by line-based
+	// YAML rules run alone. Node (TypeScript/JavaScript) works the same way
+	// as Python, with the YAML rules matched over the jslex.go views.
+	// go.mod and Cargo.toml are read by line-based
 	// manifest checks.
 	var lf []finding.Finding
 	switch lang {
@@ -276,8 +277,14 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	// docstrings never match, and a pattern without a quote character never
 	// matches inside a string literal. Snippets come from the original lines.
 	codeLines, textLines := lines, lines
-	if lang == "python" {
+	// Node lines use the same two views from jslex.go.
+	switch lang {
+	case "python":
 		code, text := pyMask(body)
+		codeLines = strings.Split(string(code), "\n")
+		textLines = strings.Split(string(text), "\n")
+	case "node":
+		code, text := jsMask(body)
 		codeLines = strings.Split(string(code), "\n")
 		textLines = strings.Split(string(text), "\n")
 	}
@@ -350,7 +357,8 @@ func languageFor(path string) string {
 }
 
 // supersededRules are built-in substring rules that the tree-sitter layer
-// replaces (it emits the same rule IDs without matching comments, strings or
+// replaces (it emits the same rule IDs, or for the node-yaml-* fallbacks the
+// detector's own node-* rule IDs, without matching comments, strings or
 // look-alike local names). They still run in CGO_ENABLED=0 builds, where the
 // tree-sitter layer is absent.
 var supersededRules = map[string]bool{
@@ -359,6 +367,13 @@ var supersededRules = map[string]bool{
 	"python-rsa-generate-private-key": true,
 	"node-rsa-generate-keypair":       true,
 	"node-jwt-rs256":                  true,
+	"node-yaml-rsa-keypair-async":     true,
+	"node-yaml-ec-keypair":            true,
+	"node-yaml-createecdh":            true,
+	"node-yaml-md5":                   true,
+	"node-yaml-sha1":                  true,
+	"node-yaml-aes128-cipher":         true,
+	"node-yaml-des-cipher":            true,
 }
 
 func isManifest(path string) bool {

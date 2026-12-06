@@ -1,0 +1,22 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-yaml-rsa-keypair-async
+language: node
+library: node:crypto
+primitive: signature
+quantum: vulnerable
+severity: medium
+priority: signatures
+oid: 1.2.840.113549.1.1.1
+title: RSA key generation with node:crypto (async)
+description: >
+  crypto.generateKeyPair with "rsa" produces a classical RSA key that is quantum-vulnerable.
+  Substring fallback for builds without cgo; with cgo the tree-sitter
+  Node detector reports this under its own rule IDs.
+pattern: "generateKeyPair('rsa'"
+citations:
+  - ir8547-deprecated-after-2030
+  - eu-high-risk-2030
+  - dnsc-inventory
+remediation: node-rsa-migrate-mldsa
