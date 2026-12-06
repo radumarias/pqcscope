@@ -1,0 +1,279 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Curated npm crypto packages, matched against package-lock.json,
+# npm-shrinkwrap.json and yarn.lock (classic v1 and Berry) entries. Names
+# are npm names (lower case, scoped names keep their @scope/ prefix).
+#
+# A lockfile entry only proves that a package is installed, not how it is
+# used, so most entries are inventory: severity low or medium, never
+# critical. Source findings from the tree-sitter Node detector carry the
+# real severity. Entries are reported once per file, package and version.
+#
+# The fields are the same as python-crypto-packages.yml:
+# verdict:  quantum-vulnerable | classical-broken | classical-weak | acceptable
+# severity: overrides the verdict's default severity (lockfile findings are
+#           capped at high; hash primitives at medium; dev-only entries are
+#           lowered by one step).
+# inventory: true renders "<algorithm>: <why>" instead of the quantum-
+#           vulnerable template, because the package is a general library.
+# variants: first match wins; `versions` uses the same comparators as the
+#           Rust crate list (<, <=, >, >=, =). Gates are only added where an
+#           official advisory or changelog was checked; `why` links it.
+# recommendation: free text, or $KEM $SIG $CURVE $AES $SHA.
+
+packages:
+  - name: node-forge
+    algorithm: "node-forge (RSA, Ed25519, MD5, SHA-1, DES, 3DES, RC2 available)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: medium
+    recommendation: $KEM
+    why: "general pure-JavaScript crypto and PKI library whose public-key algorithms are classical; post-quantum support: unknown (not checked)."
+    source: https://www.npmjs.com/package/node-forge
+
+  - name: node-rsa
+    algorithm: "node-rsa (RSA)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "a pure-JavaScript RSA implementation; it has no other public-key algorithm."
+    source: https://www.npmjs.com/package/node-rsa
+
+  - name: elliptic
+    algorithm: "elliptic (ECDSA, ECDH, EdDSA over secp256k1, P-256, curve25519)"
+    primitive: signature
+    oid: ECDSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "a pure-JavaScript elliptic-curve library; every algorithm it provides is quantum-vulnerable."
+    source: https://www.npmjs.com/package/elliptic
+
+  - name: jsrsasign
+    algorithm: "jsrsasign (RSA, ECDSA, DSA, X.509, JWS)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "general signature and PKI library whose public-key algorithms are classical; post-quantum support: unknown (not checked)."
+    source: https://www.npmjs.com/package/jsrsasign
+
+  - name: jsonwebtoken
+    algorithm: "jsonwebtoken (RS*, PS*, ES* available)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "JWT library; the asymmetric algorithms are classical. HS* tokens are not a post-quantum concern, so check the source findings."
+    source: https://www.npmjs.com/package/jsonwebtoken
+
+  - name: jose
+    algorithm: "jose (RS*, PS*, ES*, EdDSA, RSA-OAEP, ECDH-ES available)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "JOSE/JWT library; check the source findings for the algorithms in use. Post-quantum support: unknown (not checked)."
+    source: https://www.npmjs.com/package/jose
+
+  - name: node-jose
+    algorithm: "node-jose (RSA, EC, JWE/JWS)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "JOSE library with classical public-key algorithms; post-quantum support: unknown (not checked)."
+    source: https://www.npmjs.com/package/node-jose
+
+  - name: crypto-js
+    algorithm: "crypto-js (MD5, SHA-1, DES, 3DES, RC4, AES with passphrase key derivation)"
+    primitive: block-cipher
+    oid: AES
+    verdict: classical-weak
+    priority: classical
+    severity: medium
+    recommendation: "node:crypto or WebCrypto (AES-256-GCM, SHA-256, PBKDF2-SHA256 / scrypt)"
+    why: "crypto-js {version}: its maintainers have discontinued active development, and it offers MD5, SHA-1, DES, 3DES and RC4."
+    source: https://github.com/brix/crypto-js
+    variants:
+      - versions: "<4.2.0"
+        severity: high
+        why: "crypto-js {version} PBKDF2 defaults to SHA-1 and one iteration (CVE-2023-46233, https://github.com/brix/crypto-js/security/advisories/GHSA-xwcq-pm8m-c4vf, fixed in 4.2.0); development is discontinued."
+
+  - name: tweetnacl
+    algorithm: "TweetNaCl.js (X25519 box, Ed25519 sign)"
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: key-exchange
+    severity: low
+    recommendation: $KEM
+    why: "NaCl port whose key exchange (X25519) and signatures (Ed25519) are classically secure, quantum-vulnerable."
+    source: https://www.npmjs.com/package/tweetnacl
+
+  - name: "@noble/curves"
+    algorithm: "@noble/curves (secp256k1, P-256/384/521, Ed25519, X25519)"
+    primitive: signature
+    oid: ECDSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: signatures
+    severity: low
+    recommendation: $SIG
+    why: "elliptic-curve library; every curve it provides is quantum-vulnerable."
+    source: https://www.npmjs.com/package/@noble/curves
+
+  - name: "@noble/secp256k1"
+    algorithm: "@noble/secp256k1 (ECDSA / Schnorr over secp256k1)"
+    primitive: signature
+    oid: ECDSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "a secp256k1-only signature library."
+    source: https://www.npmjs.com/package/@noble/secp256k1
+
+  - name: "@noble/ed25519"
+    algorithm: "@noble/ed25519 (Ed25519)"
+    primitive: signature
+    oid: Ed25519
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "an Ed25519-only signature library."
+    source: https://www.npmjs.com/package/@noble/ed25519
+
+  - name: "@noble/post-quantum"
+    algorithm: "@noble/post-quantum (ML-KEM, ML-DSA, SLH-DSA)"
+    primitive: kem
+    oid: ML-KEM-768
+    verdict: acceptable
+    priority: inventory
+    severity: info
+    why: "post-quantum algorithms; inventory only."
+    source: https://www.npmjs.com/package/@noble/post-quantum
+
+  - name: secp256k1
+    algorithm: "secp256k1 (native ECDSA over secp256k1)"
+    primitive: signature
+    oid: ECDSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    severity: medium
+    recommendation: $SIG
+    why: "bindings to libsecp256k1; secp256k1 ECDSA only."
+    source: https://www.npmjs.com/package/secp256k1
+
+  - name: eccrypto
+    algorithm: "eccrypto (ECDSA, ECDH, ECIES over secp256k1)"
+    primitive: pke
+    oid: EC
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    severity: medium
+    recommendation: $KEM
+    why: "secp256k1 ECDSA, ECDH and ECIES only."
+    source: https://www.npmjs.com/package/eccrypto
+
+  - name: openpgp
+    algorithm: "OpenPGP.js (RSA, ECC, Ed25519/X25519)"
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: low
+    recommendation: $KEM
+    why: "OpenPGP implementation; classical public-key algorithms available. Post-quantum support: unknown (not checked)."
+    source: https://www.npmjs.com/package/openpgp
+
+  - name: ssh2
+    algorithm: "ssh2 (RSA, ECDSA, Ed25519 keys; DH, ECDH, curve25519 key exchange)"
+    primitive: key-agree
+    oid: ECDH
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: key-exchange
+    severity: low
+    recommendation: $KEM
+    why: "SSH client and server; post-quantum key exchange support: unknown (not checked)."
+    source: https://www.npmjs.com/package/ssh2
+
+  - name: sshpk
+    algorithm: "sshpk (RSA, DSA, ECDSA, Ed25519 key parsing and signatures)"
+    primitive: signature
+    oid: RSA
+    verdict: quantum-vulnerable
+    inventory: true
+    priority: inventory
+    severity: low
+    recommendation: $SIG
+    why: "SSH and PEM key library with classical algorithms."
+    source: https://www.npmjs.com/package/sshpk
+
+  - name: md5
+    algorithm: "md5 (MD5)"
+    primitive: hash
+    oid: MD5
+    verdict: classical-broken
+    priority: classical
+    severity: medium
+    recommendation: $SHA
+    why: "an MD5-only package; MD5 has practical collision attacks."
+    source: https://www.npmjs.com/package/md5
+
+  - name: blueimp-md5
+    algorithm: "blueimp-md5 (MD5)"
+    primitive: hash
+    oid: MD5
+    verdict: classical-broken
+    priority: classical
+    severity: medium
+    recommendation: $SHA
+    why: "an MD5-only package; MD5 has practical collision attacks."
+    source: https://www.npmjs.com/package/blueimp-md5
+
+  - name: spark-md5
+    algorithm: "spark-md5 (MD5)"
+    primitive: hash
+    oid: MD5
+    verdict: classical-broken
+    priority: classical
+    severity: low
+    recommendation: $SHA
+    why: "an MD5-only package, often used for file checksums rather than security; check the source findings."
+    source: https://www.npmjs.com/package/spark-md5
+
+  - name: sha1
+    algorithm: "sha1 (SHA-1)"
+    primitive: hash
+    oid: SHA-1
+    verdict: classical-broken
+    priority: classical
+    severity: medium
+    recommendation: $SHA
+    why: "a SHA-1-only package; SHA-1 has practical collision attacks."
+    source: https://www.npmjs.com/package/sha1

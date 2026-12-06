@@ -113,8 +113,14 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return nil, err
 	}
 	var locks []lockFile
-	var pyDeps []string
+	var pyDeps, nodeDeps []string
 	if !info.IsDir() {
+		if nodeDepFormat(root) != "" {
+			if !opts.wants("node") {
+				return nil, nil
+			}
+			return nodeDepFindings(filepath.Dir(root), []string{root})
+		}
 		if pyDepFormat(root) != "" {
 			if !opts.wants("python") {
 				return nil, nil
@@ -173,6 +179,12 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 			}
 			return nil
 		}
+		if nodeDepFormat(path) != "" {
+			if opts.wants("node") {
+				nodeDeps = append(nodeDeps, path)
+			}
+			return nil
+		}
 		hits, err := scanFile(path, root, loaded, opts)
 		if err != nil {
 			return err
@@ -190,6 +202,13 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 			return out, err
 		}
 		out = append(out, py...)
+	}
+	if len(nodeDeps) > 0 {
+		nd, err := nodeDepFindings(root, nodeDeps)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, nd...)
 	}
 	return out, nil
 }
