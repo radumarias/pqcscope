@@ -1,6 +1,6 @@
 # pqcscope
 
-**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go and Java are scanned by a tree-sitter layer (plus the Java lexer fallback and the config detector). Python, Node, lockfile parsers, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
+**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go and Java are scanned by a tree-sitter layer (plus the Java lexer fallback and the config detector). Python, Node, the other lockfile parsers (only `Cargo.lock` is read so far), and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
 
 pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
 
@@ -62,6 +62,8 @@ pqcscope version
 ### Tree-sitter layer (Rust, Go, Java)
 
 `pqcscope scan --lang rust|go|java <path>` (and the default scan) parses those languages with the official tree-sitter grammars. Findings use the same verdict, category, severity and OID scheme as the Java catalog, including the ECDSA P-256 escalation and the X25519 hybrid recommendation. `go.mod` (`go` below 1.24, `godebug tlsmlkem=0`) and `Cargo.toml` (quantum-vulnerable crates, rustls with only the ring provider) are checked as well.
+
+Rust crypto crates are also matched against a curated, embedded list (`internal/rules/crates/rust-crypto-crates.yml`, with version gates such as rustls below 0.23.27). `Cargo.lock` is parsed, and each matched crate and version is reported at its lockfile line with the shortest dependency path from a workspace crate (`transitive via p2p-transfer → iroh → rustls → ring`); crates a workspace crate depends on directly keep their `Cargo.toml` finding. Cargo features that select the ring backend (iroh `tls-ring`, quinn `rustls-ring`, reqwest 0.12 `rustls-tls*`, and rustls, tokio-rustls and hyper-rustls with `ring` and default features off; mapping in `rust-tls-features.yml`) are reported as non-post-quantum TLS backends, with a note whether `Cargo.lock` resolves ring. MD5 is also detected through the `chksum_md5` crate and, at medium severity, through enum variants such as `HashKind::Md5` (verify if integrity-only). These manifest and lockfile checks do not need cgo.
 
 This layer needs cgo and a C compiler. Builds with `CGO_ENABLED=0`, or without a C compiler, compile a stub instead: Java keeps the pure-Go lexer described below, and Rust and Go fall back to the built-in YAML substring rules.
 

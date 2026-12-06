@@ -5,6 +5,7 @@ package treesitter
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -95,150 +96,21 @@ func manifestFinding(path string, lines []string, lang, rule, title, api, lib st
 	})
 }
 
-// cargoCrates maps quantum-vulnerable or weak crates to a classification.
-func cargoCrate(name string) (cat.Class, bool) {
-	switch name {
-	case "rsa":
-		return cat.ClassifyAsymKey("RSA")
-	case "p256":
-		return cat.ClassifyCurve("P-256"), true
-	case "p384":
-		return cat.ClassifyCurve("P-384"), true
-	case "p521":
-		return cat.ClassifyCurve("P-521"), true
-	case "k256":
-		return cat.ClassifyCurve("secp256k1"), true
-	case "ecdsa":
-		return cat.ClassifySignature("ECDSA")
-	case "ed25519-dalek", "ed25519":
-		return cat.ClassifySignature("Ed25519")
-	case "x25519-dalek":
-		return cat.ClassifyCurve("X25519"), true
-	case "dsa":
-		return cat.ClassifyAsymKey("DSA")
-	case "sha1", "sha-1", "sha1_smol":
-		return cat.ClassifyDigest("SHA-1")
-	case "md-5", "md5":
-		return cat.ClassifyDigest("MD5")
-	case "md4":
-		return cat.ClassifyDigest("MD4")
-	case "des":
-		return cat.ClassifyCipher("DES")
-	case "rc4":
-		return cat.ClassifyCipher("RC4")
-	}
-	return cat.Class{}, false
-}
-
-// AnalyzeCargo flags crypto crate dependencies in Cargo.toml and a rustls
-// dependency that selects the ring provider without aws-lc-rs (ring offers no
-// hybrid PQ key-exchange group).
+// AnalyzeCargo flags crypto crate dependencies in Cargo.toml (the curated
+// list in internal/rules/crates, version-independent) and dependencies whose
+// features select the ring backend, which has no hybrid PQ key-exchange group
+// (iroh tls-ring, rustls ring with default features off, quinn rustls-ring,
+// ...). Features may sit in inline tables, multi-line arrays,
+// [dependencies.x] tables and [target.'cfg(..)'.dependencies].
 func AnalyzeCargo(path string, src []byte) []finding.Finding {
 	lines := strings.Split(string(src), "\n")
 	var out []finding.Finding
-	inDeps := false
-	tableCrate := "" // [dependencies.foo]
-	tableLine := 0
-	tableBody := ""
-	flushTable := func() {
-		if tableCrate == "rustls" {
-			if c, ok := rustlsRing(tableBody); ok {
-				out = append(out, manifestFinding(path, lines, "rust", "rust-cargo-rustls-ring", "rustls with the ring provider only (no hybrid PQ key exchange)", "Cargo.toml rustls features", "rustls", c, tableLine))
-			}
+	for _, d := range cargoDeps(string(src)) {
+		if c, ok := cargoCrate(d.Package); ok {
+			out = append(out, manifestFinding(path, lines, "rust", ruleCargoDependency, "Quantum-vulnerable or weak crypto crate dependency", "Cargo.toml dependency", d.Package, c, d.Line))
 		}
-		tableCrate, tableBody = "", ""
+		out = append(out, featureBackendFindings(path, lines, d)...)
 	}
-	for i, raw := range lines {
-		line := raw
-		if j := strings.Index(line, "#"); j >= 0 && !strings.Contains(line[:j], `"`) {
-			line = line[:j]
-		} else if j >= 0 {
-			// keep quoted '#'; strip a trailing comment after the last quote
-			if k := strings.LastIndex(line, `"`); k >= 0 {
-				if h := strings.Index(line[k:], "#"); h >= 0 {
-					line = line[:k+h]
-				}
-			}
-		}
-		t := strings.TrimSpace(line)
-		if t == "" {
-			continue
-		}
-		if strings.HasPrefix(t, "[") {
-			flushTable()
-			sec := strings.Trim(t, "[] ")
-			inDeps = false
-			switch {
-			case sec == "dependencies" || sec == "dev-dependencies" || sec == "build-dependencies" ||
-				strings.HasSuffix(sec, ".dependencies") || strings.HasSuffix(sec, ".dev-dependencies") ||
-				sec == "workspace.dependencies":
-				inDeps = true
-			default:
-				for _, p := range []string{"dependencies.", "dev-dependencies.", "workspace.dependencies.", "build-dependencies."} {
-					if strings.HasPrefix(sec, p) || strings.Contains(sec, "."+p) {
-						tableCrate = sec[strings.LastIndex(sec, ".")+1:]
-						tableLine = i + 1
-						if c, ok := cargoCrate(tableCrate); ok {
-							out = append(out, manifestFinding(path, lines, "rust", "rust-cargo-dependency", "Quantum-vulnerable or weak crypto crate dependency", "Cargo.toml dependency", tableCrate, c, i+1))
-						}
-					}
-				}
-			}
-			continue
-		}
-		if tableCrate != "" {
-			tableBody += t + "\n"
-			continue
-		}
-		if !inDeps {
-			continue
-		}
-		eq := strings.Index(t, "=")
-		if eq <= 0 {
-			continue
-		}
-		name := strings.Trim(strings.TrimSpace(t[:eq]), `"`)
-		val := strings.TrimSpace(t[eq+1:])
-		if strings.Contains(val, "package") {
-			if k := strings.Index(val, "package"); k >= 0 {
-				rest := val[k+len("package"):]
-				if q := strings.Index(rest, `"`); q >= 0 {
-					if q2 := strings.Index(rest[q+1:], `"`); q2 >= 0 {
-						name = rest[q+1 : q+1+q2]
-					}
-				}
-			}
-		}
-		if name == "rustls" {
-			if c, ok := rustlsRing(val); ok {
-				out = append(out, manifestFinding(path, lines, "rust", "rust-cargo-rustls-ring", "rustls with the ring provider only (no hybrid PQ key exchange)", "Cargo.toml rustls features", "rustls", c, i+1))
-			}
-			continue
-		}
-		if c, ok := cargoCrate(name); ok {
-			out = append(out, manifestFinding(path, lines, "rust", "rust-cargo-dependency", "Quantum-vulnerable or weak crypto crate dependency", "Cargo.toml dependency", name, c, i+1))
-		}
-	}
-	flushTable()
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Line < out[j].Line })
 	return out
-}
-
-// rustlsRing reports a rustls dependency that enables "ring" and turns the
-// default features (aws-lc-rs) off without re-enabling aws-lc-rs.
-func rustlsRing(spec string) (cat.Class, bool) {
-	s := strings.ReplaceAll(spec, " ", "")
-	if !strings.Contains(s, `"ring"`) {
-		return cat.Class{}, false
-	}
-	if !strings.Contains(s, "default-features=false") && !strings.Contains(s, "default_features=false") {
-		return cat.Class{}, false
-	}
-	for _, aws := range []string{`"aws_lc_rs"`, `"aws-lc-rs"`, `"prefer-post-quantum"`, `"fips"`} {
-		if strings.Contains(s, aws) {
-			return cat.Class{}, false
-		}
-	}
-	c := hybridOff("rustls ring provider (X25519, P-256, P-384)", "rustls is built with only the ring crypto provider (default features off), which offers only classical key-exchange groups; hybrid X25519MLKEM768 needs the aws-lc-rs provider.")
-	c.Rec = "hybrid X25519MLKEM768 via the rustls aws-lc-rs provider (enable the aws_lc_rs feature)"
-	return c, true
 }

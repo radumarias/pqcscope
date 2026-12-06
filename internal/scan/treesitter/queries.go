@@ -18,6 +18,7 @@ const rustQuery = `
 [(scoped_identifier) (identifier)] @path
 (macro_invocation (token_tree) @macro)
 [(string_literal) (raw_string_literal)] @str
+(enum_variant name: (identifier) @vname) @variant
 `
 
 // goQuery finds imports, constants, calls, package selectors, tls/ssh config

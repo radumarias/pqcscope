@@ -1,0 +1,66 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Crate features that select the ring crypto backend for TLS. ring has no
+# post-quantum key exchange, so the crate cannot negotiate hybrid
+# X25519MLKEM768; the aws-lc-rs backend can. Every mapping below was checked
+# against the published Cargo.toml of the crate (version in `source`).
+#
+# features:               any of these enables the backend.
+# requires-default-off:   only when default-features = false (the crate's
+#                         default backend is aws-lc-rs, so ring on top of the
+#                         defaults means both providers are compiled in).
+# unless:                 features that add the aws-lc-rs backend and cancel
+#                         the finding.
+# via-default:            the crate's default feature set already includes the
+#                         backend (reported unless default-features = false);
+#                         via-default-min is the first version checked.
+
+features:
+  - crate: iroh
+    features: [tls-ring]
+    via-default: true
+    via-default-min: "1.1.0"
+    backend: ring
+    why: "iroh's tls-ring feature uses ring as the crypto backend; when tls-ring and tls-aws-lc-rs are both enabled, ring wins. iroh's default features include tls-ring."
+    source: "iroh 1.1.0 Cargo.toml: tls-ring = [noq/ring, iroh-relay/tls-ring, iroh-dns/tls-ring]; default includes tls-ring; tls-aws-lc-rs is the alternative"
+
+  - crate: rustls
+    features: [ring]
+    requires-default-off: true
+    unless: [aws_lc_rs, aws-lc-rs, prefer-post-quantum, fips]
+    backend: ring
+    rule: rust-cargo-rustls-ring
+    why: "rustls is built with only the ring crypto provider (default features off), which offers only classical key-exchange groups; hybrid X25519MLKEM768 needs the aws-lc-rs provider."
+    source: "rustls 0.23.44 Cargo.toml: ring = [dep:ring, webpki/ring]; default = [aws_lc_rs, logging, prefer-post-quantum, std, tls12]"
+
+  - crate: quinn
+    features: [rustls-ring, rustls]
+    via-default: true
+    via-default-min: "0.11.0"
+    unless: [rustls-aws-lc-rs, rustls-aws-lc-rs-fips, aws-lc-rs, aws-lc-rs-fips]
+    backend: ring
+    why: "quinn's rustls-ring feature (and the rustls alias that forwards to it) enables rustls with the ring provider; quinn's default features include rustls-ring."
+    source: "quinn 0.11.9 Cargo.toml: rustls = [rustls-ring]; rustls-ring = [dep:rustls, ring, proto/rustls-ring, proto/ring]; default includes rustls-ring"
+
+  - crate: reqwest
+    features: [rustls-tls, rustls-tls-webpki-roots, rustls-tls-native-roots, rustls-tls-manual-roots]
+    backend: ring
+    why: "in reqwest 0.12 and earlier the rustls-tls* features (without -no-provider) enable the ring provider through __rustls-ring. reqwest 0.13 dropped these features and uses aws-lc-rs for its rustls feature."
+    source: "reqwest 0.12.24 Cargo.toml: rustls-tls-webpki-roots / -native-roots / -manual-roots = [..., __rustls-ring]; rustls-tls = [rustls-tls-webpki-roots]. reqwest 0.13.2: rustls = [__rustls-aws-lc-rs, ...]"
+
+  - crate: tokio-rustls
+    features: [ring]
+    requires-default-off: true
+    unless: [aws_lc_rs, aws-lc-rs, fips]
+    backend: ring
+    why: "tokio-rustls with default features off and the ring feature runs rustls on the ring provider."
+    source: "tokio-rustls 0.26.4 Cargo.toml: ring = [rustls/ring]; default = [logging, tls12, aws_lc_rs]"
+
+  - crate: hyper-rustls
+    features: [ring]
+    requires-default-off: true
+    unless: [aws_lc_rs, aws-lc-rs, fips]
+    backend: ring
+    why: "hyper-rustls with default features off and the ring feature runs rustls on the ring provider."
+    source: "hyper-rustls 0.27.7 Cargo.toml: ring = [rustls/ring]; default = [native-tokio, http1, tls12, logging, aws-lc-rs]"

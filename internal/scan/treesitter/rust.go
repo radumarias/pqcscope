@@ -78,6 +78,8 @@ func AnalyzeRust(path string, src []byte) []finding.Finding {
 			a.handlePath(m.caps["path"])
 		case has(m, "macro"):
 			a.handleMacro(m.caps["macro"])
+		case has(m, "variant"):
+			a.handleVariant(m.caps["vname"])
 		case has(m, "str"):
 			a.handleString(m.caps["str"])
 		}
@@ -181,6 +183,7 @@ var rustCrates = map[string]bool{
 	"ecdsa": true, "ed25519_dalek": true, "ed25519": true, "x25519_dalek": true, "dsa": true, "sha1": true,
 	"sha1_smol": true, "md5": true, "md4": true, "md2": true, "des": true, "rc4": true, "blowfish": true, "cast5": true,
 	"ring": true, "openssl": true, "rustls": true, "jsonwebtoken": true, "jwt_simple": true, "aws_lc_rs": true,
+	"chksum_md5": true, "chksum_sha1": true,
 }
 
 var rustCurveCrates = map[string]string{
@@ -198,6 +201,7 @@ var rustTitles = map[string]string{
 	"rust-x25519":               "X25519 key agreement (x25519-dalek)",
 	"rust-dsa":                  "DSA (RustCrypto dsa)",
 	"rust-weak-hash":            "Weak hash (MD4, MD5, SHA-1)",
+	"rust-md5-hash-selector":    "MD5 selected through an enum variant (verify if integrity-only)",
 	"rust-weak-cipher":          "Weak or broken cipher (DES, 3DES, RC4, Blowfish, CAST5)",
 	"rust-ring":                 "ring algorithm constant",
 	"rust-openssl":              "openssl crate algorithm",
@@ -326,6 +330,17 @@ func classifyRust(segs []string, args []sitter.Node, a *rustAnalyzer) (rustHit, 
 		h.cls, _ = cat.ClassifyDigest(alg)
 		h.rule = "rust-weak-hash"
 		return h, true, true
+	case "chksum_md5", "chksum_sha1":
+		// chksum-md5 / chksum-sha1: chksum_md5::chksum(..), ::hash(..), ::new(),
+		// MD5::new() after a use. Any call into the crate is a weak hash.
+		if !called {
+			return h, false, true
+		}
+		alg := map[string]string{"chksum_md5": "MD5", "chksum_sha1": "SHA-1"}[crate]
+		h.cls, _ = cat.ClassifyDigest(alg)
+		h.cls.Reason += " " + verifyIntegrityNote
+		h.rule = "rust-weak-hash"
+		return h, true, true
 	case "des", "rc4", "blowfish", "cast5":
 		if !called {
 			return h, false, true
@@ -395,7 +410,29 @@ func classifyRust(segs []string, args []sitter.Node, a *rustAnalyzer) (rustHit, 
 		}
 		return h, false, true
 	}
+	// Enum-path hash selectors such as HashKind::Md5 or Algorithm::MD5: a
+	// heuristic on the variant name alone, so severity is capped at medium.
+	if len(segs) >= 2 && !rustCrates[crate] && md5Variant(last) && isTypeName(segs[len(segs)-2]) {
+		h.cls, h.rule = md5SelectorClass(), "rust-md5-hash-selector"
+		return h, true, true
+	}
 	return h, false, false
+}
+
+const verifyIntegrityNote = "Verify if it is only used as an integrity checksum rather than for security."
+
+func md5Variant(name string) bool { return name == "Md5" || name == "MD5" }
+
+func isTypeName(s string) bool { return s != "" && s[0] >= 'A' && s[0] <= 'Z' }
+
+// md5SelectorClass is the classification of an enum variant that selects MD5.
+// MD5 is classically broken, but the name match alone does not show that the
+// hash is used for security, so the finding is reported at medium severity.
+func md5SelectorClass() cat.Class {
+	c, _ := cat.ClassifyDigest("MD5")
+	c.Severity = "medium"
+	c.Reason += " Medium-low confidence: this matches an enum variant named Md5 that selects a hash, not a call into a hash library; verify if integrity-only (a checksum) rather than security-relevant."
+	return c
 }
 
 func rustlsGroup(name string) (cat.Class, bool) {
@@ -799,4 +836,13 @@ func (a *rustAnalyzer) handleString(n sitter.Node) {
 	for _, c := range cat.HardcodedKeys(v) {
 		a.add("rust-hardcoded-key", rustTitles["rust-hardcoded-key"], "PEM/DER key literal", "source", c, n)
 	}
+}
+
+// handleVariant reports the declaration of an enum variant named Md5 / MD5
+// (for example `enum HashKind { Md5, Sha1, Sha256 }`).
+func (a *rustAnalyzer) handleVariant(name sitter.Node) {
+	if !md5Variant(a.text(name)) {
+		return
+	}
+	a.add("rust-md5-hash-selector", rustTitles["rust-md5-hash-selector"], "enum variant "+a.text(name), "enum", md5SelectorClass(), name)
 }

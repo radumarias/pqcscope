@@ -1,0 +1,268 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Curated Rust crypto crates. Each entry maps a crate name to the algorithm it
+# brings in, its CycloneDX primitive, the quantum-risk verdict and the fix.
+# Used for Cargo.lock packages (including transitive ones) and for direct
+# Cargo.toml dependencies marked `manifest: true`.
+#
+# verdict: quantum-vulnerable (high; Shor), classical-broken (critical),
+#          classical-weak (medium), hybrid-disabled (high; no hybrid PQ key
+#          exchange), none (variants only: report nothing).
+# oid:     an algorithm name from the shared OID table (X25519, P-256, MD5, ...).
+# recommendation: free text, or $KEM $SIG $CURVE $AES $SHA for the shared
+#          recommendations used by every detector.
+# why:     extra explanation appended to the finding message. {version} and
+#          {backend} are replaced for lockfile findings.
+# variants: first match wins; versions is a space-separated list of
+#          comparators; with-deps / without-deps test the package's own
+#          dependency names in Cargo.lock.
+
+crates:
+  - name: ring
+    algorithm: "ring crypto provider (X25519, ECDSA P-256/P-384, Ed25519, RSA)"
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    manifest: true
+    recommendation: "the aws-lc-rs backend (hybrid X25519MLKEM768 through the rustls aws-lc-rs provider)"
+    why: "ring implements no post-quantum algorithm (no ML-KEM, no ML-DSA), so TLS built on it cannot offer hybrid X25519MLKEM768."
+
+  - name: rustls
+    algorithm: "rustls key exchange (X25519, P-256, P-384)"
+    primitive: key-agree
+    oid: X25519
+    verdict: hybrid-disabled
+    priority: key-exchange
+    provider-crates: [ring, aws-lc-rs]
+    recommendation: "rustls 0.23.27 or later with the aws-lc-rs provider, which prefers hybrid X25519MLKEM768"
+    why: "rustls {version} ({backend} provider) does not prefer hybrid X25519MLKEM768 by default; prefer-post-quantum became a default feature in 0.23.27 and before that it is opt-in."
+    variants:
+      - versions: "<0.23.27"
+      - versions: ">=0.23.27"
+        with-deps: [aws-lc-rs]
+        verdict: none   # aws-lc-rs provider: X25519MLKEM768 is preferred by default
+      - versions: ">=0.23.27"
+        with-deps: [ring]
+        why: "rustls {version} runs on the {backend} provider, which has no ML-KEM, so hybrid X25519MLKEM768 is not available at all."
+      - versions: ">=0.23.27"
+        verdict: none   # custom or external provider: backend not determinable
+
+  - name: rsa
+    algorithm: RSA
+    primitive: pke
+    oid: RSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    manifest: true
+    recommendation: $SIG
+
+  - name: p256
+    algorithm: P-256
+    primitive: key-agree
+    oid: P-256
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    manifest: true
+    chrome-p256: true
+    recommendation: $CURVE
+
+  - name: p384
+    algorithm: P-384
+    primitive: key-agree
+    oid: P-384
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    manifest: true
+    recommendation: $CURVE
+
+  - name: p521
+    algorithm: P-521
+    primitive: key-agree
+    oid: P-521
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    manifest: true
+    recommendation: $CURVE
+
+  - name: k256
+    algorithm: secp256k1
+    primitive: key-agree
+    oid: SECP256K1
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    manifest: true
+    recommendation: $CURVE
+
+  - name: ecdsa
+    algorithm: ECDSA
+    primitive: signature
+    oid: ECDSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    manifest: true
+    recommendation: $SIG
+
+  - name: ed25519-dalek
+    algorithm: Ed25519
+    primitive: signature
+    oid: ED25519
+    verdict: quantum-vulnerable
+    priority: signatures
+    manifest: true
+    recommendation: $SIG
+
+  # The ed25519 crate only defines signature types and always comes with a
+  # backend such as ed25519-dalek, so it is reported from Cargo.toml only.
+  - name: ed25519
+    algorithm: Ed25519
+    primitive: signature
+    oid: ED25519
+    verdict: quantum-vulnerable
+    priority: signatures
+    manifest: true
+    manifest-only: true
+    recommendation: $SIG
+
+  - name: x25519-dalek
+    algorithm: X25519
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    priority: key-exchange
+    manifest: true
+    recommendation: $KEM
+
+  - name: dsa
+    algorithm: DSA
+    primitive: signature
+    oid: DSA
+    verdict: quantum-vulnerable
+    priority: signatures
+    manifest: true
+    recommendation: $SIG
+
+  - name: md5
+    algorithm: MD5
+    primitive: hash
+    oid: MD5
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist; if the hash is only used as an integrity checksum rather than for security, verify that before treating it as exploitable."
+    recommendation: $SHA
+
+  - name: md-5
+    algorithm: MD5
+    primitive: hash
+    oid: MD5
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist; if the hash is only used as an integrity checksum rather than for security, verify that before treating it as exploitable."
+    recommendation: $SHA
+
+  - name: chksum-md5
+    algorithm: MD5
+    primitive: hash
+    oid: MD5
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist (chksum-md5 is an MD5 implementation); if the hash is only used as an integrity checksum rather than for security, verify that before treating it as exploitable."
+    recommendation: $SHA
+
+  - name: sha1
+    algorithm: SHA-1
+    primitive: hash
+    oid: SHA-1
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist (SHAttered)."
+    recommendation: $SHA
+
+  - name: sha-1
+    algorithm: SHA-1
+    primitive: hash
+    oid: SHA-1
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist (SHAttered)."
+    recommendation: $SHA
+
+  - name: sha1_smol
+    algorithm: SHA-1
+    primitive: hash
+    oid: SHA-1
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist (SHAttered)."
+    recommendation: $SHA
+
+  - name: chksum-sha1
+    algorithm: SHA-1
+    primitive: hash
+    oid: SHA-1
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist (SHAttered); chksum-sha1 is a SHA-1 implementation."
+    recommendation: $SHA
+
+  - name: md4
+    algorithm: MD4
+    primitive: hash
+    oid: MD4
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "practical collision attacks exist."
+    recommendation: $SHA
+
+  - name: des
+    algorithm: DES
+    primitive: block-cipher
+    oid: DES
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "56-bit keys can be brute-forced."
+    recommendation: $AES
+
+  - name: rc4
+    algorithm: RC4
+    primitive: stream-cipher
+    oid: RC4
+    verdict: classical-broken
+    quantum: classical
+    manifest: true
+    why: "keystream biases allow plaintext recovery."
+    recommendation: $AES
+
+  # openssl / openssl-sys only say that crypto is delegated to the system
+  # OpenSSL, so the algorithms in use cannot be told from the manifest.
+  - name: openssl
+    algorithm: "OpenSSL (system library, algorithms not visible from the lockfile)"
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    severity: medium
+    priority: inventory
+    manifest: true
+    recommendation: "OpenSSL 3.5 or later, which offers ML-KEM and prefers hybrid X25519MLKEM768 for TLS 1.3 by default"
+    why: "The crate links the system OpenSSL, so post-quantum support depends on the OpenSSL version installed at build and run time, and which algorithms are used cannot be determined from the dependency list."
+
+  - name: openssl-sys
+    algorithm: "OpenSSL (system library, algorithms not visible from the lockfile)"
+    primitive: key-agree
+    oid: X25519
+    verdict: quantum-vulnerable
+    severity: medium
+    priority: inventory
+    manifest: true
+    recommendation: "OpenSSL 3.5 or later, which offers ML-KEM and prefers hybrid X25519MLKEM768 for TLS 1.3 by default"
+    why: "The crate links the system OpenSSL, so post-quantum support depends on the OpenSSL version installed at build and run time, and which algorithms are used cannot be determined from the dependency list."

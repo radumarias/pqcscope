@@ -1,0 +1,20 @@
+[package]
+name = "p2p-transfer"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sha2 = "0.10"
+bao-tree = "0.16.1"
+
+# native:
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+iroh = "1.1.0"
+
+# web:
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# `tls-ring` is REQUIRED on wasm: without a TLS provider feature the crypto
+# provider does not exist.
+iroh = { version = "1.1.0", default-features = false, features = [
+    "tls-ring", # multi-line features array
+] }

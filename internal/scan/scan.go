@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -107,7 +108,18 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if err != nil {
 		return nil, err
 	}
+	var locks []lockFile
 	if !info.IsDir() {
+		if isCargoLock(root) {
+			if opts.wants("rust") {
+				if lf, ok, err := readLock(root, filepath.Dir(root)); err != nil {
+					return nil, err
+				} else if ok {
+					locks = append(locks, lf)
+				}
+			}
+			return lockFindings(nil, locks), nil
+		}
 		f, err := scanFile(root, filepath.Dir(root), loaded, opts)
 		if err != nil {
 			return nil, err
@@ -129,6 +141,18 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
+		if isCargoLock(path) {
+			if opts.wants("rust") {
+				lf, ok, err := readLock(path, root)
+				if err != nil {
+					return err
+				}
+				if ok {
+					locks = append(locks, lf)
+				}
+			}
+			return nil
+		}
 		hits, err := scanFile(path, root, loaded, opts)
 		if err != nil {
 			return err
@@ -136,7 +160,10 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		out = append(out, hits...)
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	return lockFindings(out, locks), nil
 }
 
 func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
@@ -189,6 +216,9 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	case "rust":
 		if filepath.Base(path) == "Cargo.toml" {
 			lf = treesitter.AnalyzeCargo(rel, body)
+			if hasRingFeatureFinding(lf) {
+				lf = treesitter.NoteRingResolution(lf, findCargoLock(path, root))
+			}
 		} else {
 			lf = treesitter.AnalyzeRust(rel, body)
 		}
@@ -250,7 +280,7 @@ func languageFor(path string) string {
 	switch filepath.Base(path) {
 	case "go.mod":
 		return "go"
-	case "Cargo.toml":
+	case "Cargo.toml", "Cargo.lock":
 		return "rust"
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -279,7 +309,7 @@ var supersededRules = map[string]bool{
 
 func isManifest(path string) bool {
 	b := filepath.Base(path)
-	return b == "go.mod" || b == "Cargo.toml"
+	return b == "go.mod" || b == "Cargo.toml" || b == "Cargo.lock"
 }
 
 // mergeJava combines the tree-sitter Java findings (primary) with the
@@ -359,4 +389,87 @@ func firstNonEmpty(values ...string) string {
 // Languages scanned in v0.1 ("config" is the TLS/SSH configuration detector). Used by tests and help text.
 func Languages() []string {
 	return []string{"java", "python", "go", "node", "rust", "config"}
+}
+
+// maxLockBytes is the size limit for a Cargo.lock; lockfiles of large
+// workspaces are bigger than ordinary sources.
+const maxLockBytes = 16 << 20
+
+type lockFile struct {
+	rel  string
+	body []byte
+}
+
+func isCargoLock(path string) bool { return filepath.Base(path) == "Cargo.lock" }
+
+func readLock(path, root string) (lockFile, bool, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return lockFile{}, false, err
+	}
+	if len(body) > maxLockBytes || bytes.IndexByte(body, 0) >= 0 {
+		return lockFile{}, false, nil
+	}
+	rel := path
+	if r, err := filepath.Rel(root, path); err == nil {
+		rel = r
+	}
+	return lockFile{rel: filepath.ToSlash(rel), body: body}, true, nil
+}
+
+// lockFindings analyses the collected Cargo.lock files and appends their
+// findings to out. A crate that a workspace crate depends on directly keeps
+// the Cargo.toml finding: its lockfile finding is dropped when a Cargo.toml
+// at or below the lockfile's directory already reported the same crate.
+func lockFindings(out []finding.Finding, locks []lockFile) []finding.Finding {
+	for _, lf := range locks {
+		dir := pathpkg.Dir(lf.rel)
+		for _, hit := range treesitter.AnalyzeCargoLock(lf.rel, lf.body) {
+			if hit.Direct && reportedInManifest(out, dir, hit.Crate) {
+				continue
+			}
+			out = append(out, hit.Finding)
+		}
+	}
+	return out
+}
+
+func reportedInManifest(out []finding.Finding, dir, crate string) bool {
+	norm := func(s string) string { return strings.ReplaceAll(s, "_", "-") }
+	for _, f := range out {
+		if f.RuleID != "rust-cargo-dependency" && f.RuleID != "rust-cargo-rustls-ring" {
+			continue
+		}
+		if norm(f.Library) != norm(crate) {
+			continue
+		}
+		if dir == "." || f.File == dir || strings.HasPrefix(f.File, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRingFeatureFinding(fs []finding.Finding) bool {
+	for _, f := range fs {
+		if f.RuleID == "rust-cargo-tls-backend" || f.RuleID == "rust-cargo-rustls-ring" {
+			return true
+		}
+	}
+	return false
+}
+
+// findCargoLock returns the Cargo.lock next to a manifest or in the nearest
+// parent directory up to root, or nil.
+func findCargoLock(manifest, root string) []byte {
+	dir := filepath.Dir(manifest)
+	for {
+		if b, err := os.ReadFile(filepath.Join(dir, "Cargo.lock")); err == nil {
+			return b
+		}
+		if dir == root || dir == filepath.Dir(dir) {
+			return nil
+		}
+		dir = filepath.Dir(dir)
+	}
 }
