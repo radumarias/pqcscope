@@ -254,3 +254,56 @@ func TestScanExistingPathWithURLLookingNameIsAllowed(t *testing.T) {
 		t.Fatalf("scanning an empty directory: %v", err)
 	}
 }
+
+func TestScanLangPython(t *testing.T) {
+	t.Parallel()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	project := filepath.Join(filepath.Dir(file), "..", "..", "testdata", "fixtures", "python", "project")
+	run := func(args ...string) (string, error) {
+		cmd := NewRoot()
+		buf := new(bytes.Buffer)
+		cmd.SetOut(buf)
+		cmd.SetErr(buf)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return buf.String(), err
+	}
+	out, err := run("scan", "--lang", "py", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"via requirements.txt entry", "requirements.txt:11", "PyCrypto", "Included from"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q", want)
+		}
+	}
+	if treesitter.Available {
+		for _, want := range []string{"JWT RS256 via jwt.encode", "SHA-1 via hashes.SHA1", "RSA-2048 via rsa.generate_private_key"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("text output missing %q", want)
+			}
+		}
+	}
+	// pycrypto in requirements.txt is high: --fail-on high exits 2.
+	_, err = run("scan", "--lang", "python", "--fail-on", "high", project)
+	exitErr, ok := err.(*ExitError)
+	if !ok || exitErr.Code != 2 {
+		t.Fatalf("--fail-on high: %v, want exit code 2", err)
+	}
+	// A single requirements file can be scanned directly, in every format.
+	for _, format := range []string{"sarif", "cbom"} {
+		out, err := run("scan", "--format", format, filepath.Join(project, "requirements.txt"))
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		if !strings.Contains(out, "python-lockfile-crypto") && format == "sarif" {
+			t.Errorf("sarif output lacks the lockfile rule")
+		}
+		if !strings.Contains(out, "pqcscope:verdict") && format == "cbom" {
+			t.Errorf("cbom output lacks verdict property")
+		}
+	}
+}
