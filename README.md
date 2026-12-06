@@ -1,8 +1,24 @@
 # pqcscope
 
-**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go, Java and Python are scanned by a tree-sitter layer (plus the Java lexer fallback, the Python YAML fallback without cgo, and the config detector). Python `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list, as `Cargo.lock` is for Rust. Node, other lockfile formats, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
-
 pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
+
+> [!TIP]
+> ### 🤖 For AI agents: add pqcscope to any repo with one prompt
+>
+> Open the repository you want scanned, paste this into your AI coding agent, and it will add the pqcscope GitHub Action by following [AGENTS.md](AGENTS.md).
+>
+> ```text
+> Read https://github.com/radumarias/pqcscope/blob/main/AGENTS.md and follow it to add pqcscope to the current repository.
+>
+> 1. Add the pqcscope GitHub Action workflow from section 1 of that file as .github/workflows/pqcscope-scan.yml. Keep its pull_request, push and workflow_dispatch triggers, keep the workflow_dispatch inputs path (default ".") and fail-on (low, medium or high; default high), and keep the SARIF and CBOM steps, the SARIF upload and the permissions block. Change push.branches if the default branch is not main.
+> 2. Configure it for this repository's languages: check which languages and lockfiles the repo contains and compare them with section 4 of AGENTS.md. The Action has no language input and scans every supported language by default, so leave it that way unless only part of the repo should be scanned. In that case, set the default of the path input to that folder. Tell me which languages pqcscope will cover here and which ones it does not support yet.
+> 3. Check that the workflow file is valid YAML: parse it with a YAML parser, and run actionlint as well if it is available. Fix any errors.
+> 4. Do not change other files and do not push or open a pull request unless I ask. When you finish, summarize the file you added and the languages it covers.
+> ```
+>
+> <sub>Works with:</sub> <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Claude.ai" src="https://img.shields.io/badge/Claude.ai-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Cursor" src="https://img.shields.io/badge/Cursor-000000?style=flat-square&logo=cursor&logoColor=white"> <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub_Copilot-24292F?style=flat-square&logo=githubcopilot&logoColor=white"> <img alt="Codex" src="https://img.shields.io/badge/Codex-10A37F?style=flat-square&logo=openai&logoColor=white">
+
+**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go, Java and Python are scanned by a tree-sitter layer (plus the Java lexer fallback, the Python YAML fallback without cgo, and the config detector). Python `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list, as `Cargo.lock` is for Rust. Node, other lockfile formats, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
 
 A week-1 benchmark (6 December 2026) of existing tools on 35 labelled fixtures caught about 8–10 findings. None detected Rust source APIs, and most CycloneDX documents failed schema checks because algorithm OIDs were missing. pqcscope aims to close that gap.
 
@@ -29,6 +45,12 @@ go build -o pqcscope ./cmd/pqcscope
 ```
 
 The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without one, or with `CGO_ENABLED=0`, the binary still builds: Java uses the pure-Go lexer, and Rust, Go and Python fall back to the YAML substring rules. Python and Rust lockfile parsers do not need cgo.
+
+## For AI agents
+
+[AGENTS.md](AGENTS.md) lets any AI coding agent add pqcscope to a repo step by step; see [docs/using-agents-md.md](docs/using-agents-md.md) for how to point an agent at it.
+
+To add pqcscope to a repository, paste the [ready-to-paste prompt](AGENTS.md#ready-to-paste-prompt) into your AI coding agent while it is working in that repository.
 
 ## Usage
 
@@ -132,22 +154,9 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0) that builds the CLI and scans the caller workspace. Example:
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`), `format`, `output`, `rules-dir`, `go-version`.
 
-```yaml
-- name: Scan repository for quantum-vulnerable crypto
-  uses: radumarias/pqcscope@main
-  with:
-    fail-on: high
-    format: sarif
-    output: pqcscope.sarif
-
-- name: Upload SARIF
-  uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: pqcscope.sarif
-    wait-for-processing: true
-```
+The full copy-paste workflow for another repository, with `pull_request`, `push` and `workflow_dispatch` triggers (inputs `path` and `fail-on`), SARIF and CBOM steps, the SARIF upload and the required permissions, is kept in one place: [AGENTS.md, section 1](AGENTS.md#1-add-the-github-action-to-a-target-repository).
 
 The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 
