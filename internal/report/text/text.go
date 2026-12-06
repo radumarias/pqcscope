@@ -54,8 +54,22 @@ func Render(findings []finding.Finding) []byte {
 		if title == "" {
 			title = f.RuleID
 		}
+		if f.Algorithm != "" {
+			if f.API != "" {
+				title = fmt.Sprintf("%s via %s", f.Algorithm, f.API)
+			} else {
+				title = f.Algorithm
+			}
+		}
 		fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, strings.ToUpper(f.Severity), title)
 		fmt.Fprintf(&b, "   %s:%d\n", f.File, f.Line)
+		if f.Verdict != "" {
+			if f.Category != "" && f.Category != f.Verdict {
+				fmt.Fprintf(&b, "   verdict: %s (%s)\n", f.Verdict, f.Category)
+			} else {
+				fmt.Fprintf(&b, "   verdict: %s\n", f.Verdict)
+			}
+		}
 		if f.Snippet != "" {
 			fmt.Fprintf(&b, "   %s\n", f.Snippet)
 		}

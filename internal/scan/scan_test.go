@@ -77,3 +77,86 @@ func TestMissingPath(t *testing.T) {
 		t.Fatal("expected error for missing path")
 	}
 }
+
+func TestJavaDetectorRunsOnJavaFixtures(t *testing.T) {
+	t.Parallel()
+	findings, err := DirWithOptions(filepath.Join(fixturesRoot(t), "java"), nil, Options{Languages: []string{"java"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) == 0 {
+		t.Fatal("expected Java detector findings")
+	}
+	var sawMD5, sawP256, sawKey bool
+	for _, f := range findings {
+		if f.Language != "java" || f.Verdict == "" || f.OID == "" {
+			t.Fatalf("bad finding %+v", f)
+		}
+		sawMD5 = sawMD5 || f.Algorithm == "MD5"
+		sawP256 = sawP256 || f.Algorithm == "P-256"
+		sawKey = sawKey || f.RuleID == "java-hardcoded-key"
+	}
+	if !sawMD5 || !sawP256 || !sawKey {
+		t.Fatalf("missing expected detections md5=%v p256=%v key=%v", sawMD5, sawP256, sawKey)
+	}
+}
+
+func TestJavaDetectorSupersedesDuplicateYAMLHits(t *testing.T) {
+	t.Parallel()
+	loaded, err := rules.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := Dir(filepath.Join(fixturesRoot(t), "java", "RsaKeygen.java"), loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, f := range findings {
+		if f.Line == 7 {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("want exactly one finding on the getInstance line, got %d", n)
+	}
+}
+
+func TestLanguageFilter(t *testing.T) {
+	t.Parallel()
+	findings, err := DirWithOptions(fixturesRoot(t), mustRules(t), Options{Languages: []string{"go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		if f.Language != "go" {
+			t.Fatalf("--lang go returned a %s finding", f.Language)
+		}
+	}
+	if len(findings) == 0 {
+		t.Fatal("expected Go findings")
+	}
+}
+
+func mustRules(t *testing.T) []rules.Rule {
+	t.Helper()
+	loaded, err := rules.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loaded
+}
+
+func TestParseLanguages(t *testing.T) {
+	t.Parallel()
+	got, err := ParseLanguages([]string{"Java, ts", "js", "golang"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0] != "java" || got[1] != "node" || got[2] != "go" {
+		t.Fatalf("got %v", got)
+	}
+	if _, err := ParseLanguages([]string{"cobol"}); err == nil {
+		t.Fatal("expected error for unknown language")
+	}
+}

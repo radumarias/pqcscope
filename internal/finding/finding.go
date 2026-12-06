@@ -23,6 +23,13 @@ type Finding struct {
 	Citations   []string
 	Remediation string
 	OID         string
+
+	// Set by detectors that classify a specific algorithm (for example the
+	// Java detector). Empty for plain substring rules.
+	Algorithm string // e.g. RSA-2048, SHA-1, P-256
+	API       string // e.g. MessageDigest.getInstance
+	Verdict   string // broken, weak, or acceptable (quantum-risk verdict)
+	Category  string // quantum-vulnerable, classical-broken, classical-weak, hardcoded-key, acceptable
 }
 
 // MaxSeverity returns the highest severity among findings, or Info if there are none.

@@ -60,10 +60,27 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		}
 		ref := fmt.Sprintf("crypto-%d-%s", i+1, f.RuleID)
 		name := f.Library
+		if f.Algorithm != "" {
+			name = f.Algorithm
+		}
 		if name == "" {
 			name = f.RuleID
 		}
+		var props []property
+		if f.Verdict != "" {
+			props = append(props,
+				property{Name: "pqcscope:verdict", Value: f.Verdict},
+				property{Name: "pqcscope:category", Value: f.Category},
+				property{Name: "pqcscope:severity", Value: f.Severity},
+				property{Name: "pqcscope:quantum", Value: f.Quantum},
+				property{Name: "pqcscope:location", Value: fmt.Sprintf("%s:%d", f.File, f.Line)},
+			)
+			if f.API != "" {
+				props = append(props, property{Name: "pqcscope:api", Value: f.API})
+			}
+		}
 		doc.Components = append(doc.Components, component{
+			Properties:  props,
 			Type:        "cryptographic-asset",
 			BOMRef:      ref,
 			Name:        name,
@@ -86,7 +103,7 @@ func primitiveFor(p string) string {
 	switch p {
 	case "key-exchange", "keyexchange", "kem":
 		return "key-agree"
-	case "signature", "hash", "pke", "mac", "block-cipher", "stream-cipher":
+	case "signature", "hash", "pke", "mac", "block-cipher", "stream-cipher", "kdf", "ae", "xof":
 		return p
 	default:
 		if p == "" {
@@ -122,6 +139,12 @@ type component struct {
 	Version          string            `json:"version,omitempty"`
 	Description      string            `json:"description,omitempty"`
 	CryptoProperties *cryptoProperties `json:"cryptoProperties,omitempty"`
+	Properties       []property        `json:"properties,omitempty"`
+}
+
+type property struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type cryptoProperties struct {

@@ -50,10 +50,21 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				},
 			})
 		}
+		var props map[string]any
+		if f.Algorithm != "" || f.Verdict != "" {
+			props = map[string]any{
+				"algorithm": f.Algorithm,
+				"api":       f.API,
+				"verdict":   f.Verdict,
+				"category":  f.Category,
+				"oid":       f.OID,
+			}
+		}
 		results = append(results, sarifResult{
-			RuleID:  f.RuleID,
-			Level:   sarifLevel(f.Severity),
-			Message: text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
+			Properties: props,
+			RuleID:     f.RuleID,
+			Level:      sarifLevel(f.Severity),
+			Message:    text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
 			Locations: []location{{
 				PhysicalLocation: physicalLocation{
 					ArtifactLocation: artifactLocation{URI: f.File},
@@ -144,6 +155,9 @@ type sarifResult struct {
 	Level     string     `json:"level"`
 	Message   text       `json:"message"`
 	Locations []location `json:"locations,omitempty"`
+	// Properties carries per-result algorithm, verdict and category when a
+	// detector classifies a specific algorithm.
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 type location struct {

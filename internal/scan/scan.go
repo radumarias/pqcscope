@@ -5,6 +5,7 @@ package scan
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/rules"
+	javadetect "github.com/radumarias/pqcscope/internal/scan/java"
 )
 
 const maxFileBytes = 2 << 20
@@ -26,17 +28,82 @@ var skipDirs = map[string]struct{}{
 	".idea":        {},
 }
 
-// Dir walks root and applies loaded rules. The current engine matches the
+// Options narrows a scan.
+type Options struct {
+	// Languages limits the scan to these languages (java, python, go, node,
+	// rust). Empty means every supported language. Use ParseLanguages to
+	// normalise user input.
+	Languages []string
+}
+
+// ParseLanguages normalises a --lang value such as "java,ts" into canonical
+// language names and rejects unknown ones.
+func ParseLanguages(values []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			p := strings.ToLower(strings.TrimSpace(part))
+			if p == "" {
+				continue
+			}
+			switch p {
+			case "js", "javascript", "ts", "typescript", "node":
+				p = "node"
+			case "golang":
+				p = "go"
+			case "py":
+				p = "python"
+			case "rs":
+				p = "rust"
+			}
+			known := false
+			for _, l := range Languages() {
+				if l == p {
+					known = true
+				}
+			}
+			if !known {
+				return nil, fmt.Errorf("unknown language %q (want %s)", part, strings.Join(Languages(), ", "))
+			}
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (o Options) wants(lang string) bool {
+	if len(o.Languages) == 0 {
+		return true
+	}
+	for _, l := range o.Languages {
+		if l == lang {
+			return true
+		}
+	}
+	return false
+}
+
+// Dir walks root and applies loaded rules to every supported language.
+func Dir(root string, loaded []rules.Rule) ([]finding.Finding, error) {
+	return DirWithOptions(root, loaded, Options{})
+}
+
+// DirWithOptions walks root and applies loaded rules. The current engine matches the
 // rule Pattern substring and records a finding for every matching line.
 // Tree-sitter Query execution is not wired up yet; Query is stored on the
-// rule for the later engine.
-func Dir(root string, loaded []rules.Rule) ([]finding.Finding, error) {
+// rule for the later engine. Java files are additionally analysed by the
+// internal/scan/java detector.
+func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
-		f, err := scanFile(root, filepath.Dir(root), loaded)
+		f, err := scanFile(root, filepath.Dir(root), loaded, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -57,7 +124,7 @@ func Dir(root string, loaded []rules.Rule) ([]finding.Finding, error) {
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		hits, err := scanFile(path, root, loaded)
+		hits, err := scanFile(path, root, loaded, opts)
 		if err != nil {
 			return err
 		}
@@ -67,9 +134,9 @@ func Dir(root string, loaded []rules.Rule) ([]finding.Finding, error) {
 	return out, err
 }
 
-func scanFile(path, root string, loaded []rules.Rule) ([]finding.Finding, error) {
+func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
 	lang := languageFor(path)
-	if lang == "" {
+	if lang == "" || !opts.wants(lang) {
 		return nil, nil
 	}
 	body, err := os.ReadFile(path)
@@ -89,6 +156,13 @@ func scanFile(path, root string, loaded []rules.Rule) ([]finding.Finding, error)
 	rel = filepath.ToSlash(rel)
 
 	var out []finding.Finding
+	covered := map[int]bool{}
+	if lang == "java" {
+		out = javadetect.Analyze(rel, body)
+		for _, f := range out {
+			covered[f.Line] = true
+		}
+	}
 	lines := strings.Split(string(body), "\n")
 	for _, rule := range loaded {
 		if !languageMatch(rule.Language, lang) {
@@ -101,6 +175,9 @@ func scanFile(path, root string, loaded []rules.Rule) ([]finding.Finding, error)
 			col := strings.Index(line, rule.Pattern)
 			if col < 0 {
 				continue
+			}
+			if lang == "java" && covered[i+1] {
+				continue // the Java detector already reported this line
 			}
 			out = append(out, finding.Finding{
 				RuleID:      rule.ID,

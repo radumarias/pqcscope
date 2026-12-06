@@ -55,6 +55,25 @@ pqcscope version
 | `--output` | Write the report to this file instead of stdout |
 | `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high` |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
+| `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`); comma-separated or repeated. Default: all |
+
+### Java detector
+
+`pqcscope scan --lang java <path>` runs a rule-based Java detector (a pure-Go, comment- and string-aware lexer; no cgo, no LLM) in addition to the YAML rules. It reads `MessageDigest`, `Cipher`, `Signature`, `KeyAgreement`, `KEM`, `KeyFactory`, `KeyPairGenerator`, `KeyGenerator`, `Mac` and `SecretKeyFactory` `getInstance(...)` calls (assigned or not, multi-line, algorithm names held in same-file constants), key sizes from `initialize`/`init`, named curves (`ECGenParameterSpec`, `NamedParameterSpec`, TLS named groups), JWT algorithm constants, and hardcoded PEM/DER/`BigInteger` key material. Key material is masked in reports.
+
+Every finding has an algorithm, API, OID, a **verdict**, and a **category** that explains it:
+
+| Verdict | Category | Examples | Severity |
+| --- | --- | --- | --- |
+| `broken` | `quantum-vulnerable` | RSA >= 2048, DH, DSA, ECDSA, ECDH, every EC curve (P-256/secp256r1/prime256v1, P-384, P-521, secp256k1, brainpool*), X25519/X448, Ed25519/Ed448 | high |
+| `broken` | `classical-broken` | MD2/MD4/MD5, SHA-1 (also in signatures), DES, RC4, RC2, RSA/DH < 2048, PBEWithMD5 | critical |
+| `broken` | `hardcoded-key` | PEM/DER private keys in source | critical |
+| `weak` | `classical-weak` | bare `AES` (ECB default), AES-ECB, AES-128/192, 3DES, Blowfish, SHA-224, HmacSHA1/MD5 | medium |
+| `acceptable` | `acceptable` | AES-256, SHA-256 and up, SHA-3, ML-KEM, ML-DSA, SLH-DSA | info |
+
+`quantum-vulnerable` means *classically secure, quantum-vulnerable (Shor)*: NIST IR 8547 deprecates it after 2030 and disallows it after 2035 (NIST announced on 2026-12-03 that a stricter timeline is coming). The recommendation is to migrate to hybrid X25519MLKEM768 / ML-KEM-768 for key exchange and ML-DSA for signatures. ECDSA P-256 additionally carries a note that Chrome stops trusting CA keys using ECDSA P-256 from 2027-03-15 ([source](https://blog.google/security/keeping-https-connections-safe-in-chrome/)). The words "classically broken" are reserved for the `classical-broken` category.
+
+The verdict, category and API are carried into the text report, SARIF result properties, and CBOM component properties. Severity feeds `--fail-on` as before.
 
 ## Output
 
