@@ -15,6 +15,7 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 	tsgo "github.com/tree-sitter/tree-sitter-go/bindings/go"
 	tsjava "github.com/tree-sitter/tree-sitter-java/bindings/go"
+	tspython "github.com/tree-sitter/tree-sitter-python/bindings/go"
 	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 
 	"github.com/radumarias/pqcscope/internal/finding"
@@ -53,9 +54,10 @@ func (g *grammar) load() error {
 }
 
 var (
-	rustGrammar = &grammar{name: "rust", ptr: tsrust.Language, source: rustQuery}
-	goGrammar   = &grammar{name: "go", ptr: tsgo.Language, source: goQuery}
-	javaGrammar = &grammar{name: "java", ptr: tsjava.Language, source: javaQuery}
+	rustGrammar   = &grammar{name: "rust", ptr: tsrust.Language, source: rustQuery}
+	goGrammar     = &grammar{name: "go", ptr: tsgo.Language, source: goQuery}
+	javaGrammar   = &grammar{name: "java", ptr: tsjava.Language, source: javaQuery}
+	pythonGrammar = &grammar{name: "python", ptr: tspython.Language, source: pythonQuery}
 )
 
 // match is one query match with its captures keyed by name. Matches are

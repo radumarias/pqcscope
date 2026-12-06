@@ -48,3 +48,16 @@ const javaQuery = `
   arguments: (argument_list) @args) @call
 (object_creation_expression type: (_) @ctype arguments: (argument_list) @cargs) @new
 `
+
+// pythonQuery finds imports, simple assignments (constants, key lengths),
+// function parameters (which shadow imports and constants), calls, attribute
+// references and dictionaries (JOSE headers).
+const pythonQuery = `
+(import_statement) @import
+(import_from_statement) @from
+(assignment left: (identifier) @aname right: (_) @aval) @assign
+[(parameters) (lambda_parameters)] @params
+(call function: (_) arguments: (argument_list)) @call
+(attribute) @attr
+(dictionary) @dict
+`
