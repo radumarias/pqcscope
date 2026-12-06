@@ -1,0 +1,85 @@
+// Copyright 2026 Radu Marias
+// SPDX-License-Identifier: Apache-2.0
+
+package text
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/radumarias/pqcscope/internal/finding"
+	"github.com/radumarias/pqcscope/internal/severity"
+)
+
+var priorityOrder = map[string]int{
+	"hndl":           0,
+	"key-exchange":   0,
+	"signatures":     1,
+	"signature":      1,
+	"toolchain":      2,
+	"classical":      3,
+	"classical-weak": 3,
+	"inventory":      4,
+}
+
+// Render writes a human-readable prioritized finding list.
+func Render(findings []finding.Finding) []byte {
+	var b strings.Builder
+	if len(findings) == 0 {
+		b.WriteString("pqcscope: no findings\n")
+		return []byte(b.String())
+	}
+
+	sorted := append([]finding.Finding(nil), findings...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		pi, pj := priorityRank(sorted[i].Priority), priorityRank(sorted[j].Priority)
+		if pi != pj {
+			return pi < pj
+		}
+		si, _ := severity.Parse(sorted[i].Severity)
+		sj, _ := severity.Parse(sorted[j].Severity)
+		if si != sj {
+			return si > sj
+		}
+		if sorted[i].File != sorted[j].File {
+			return sorted[i].File < sorted[j].File
+		}
+		return sorted[i].Line < sorted[j].Line
+	})
+
+	fmt.Fprintf(&b, "pqcscope: %d finding(s), HNDL key exchange ranked above signatures\n\n", len(sorted))
+	for i, f := range sorted {
+		title := f.Title
+		if title == "" {
+			title = f.RuleID
+		}
+		fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, strings.ToUpper(f.Severity), title)
+		fmt.Fprintf(&b, "   %s:%d\n", f.File, f.Line)
+		if f.Snippet != "" {
+			fmt.Fprintf(&b, "   %s\n", f.Snippet)
+		}
+		if f.Message != "" {
+			fmt.Fprintf(&b, "   %s\n", collapseSpace(f.Message))
+		}
+		if f.Remediation != "" {
+			fmt.Fprintf(&b, "   remediation: %s\n", f.Remediation)
+		}
+		if len(f.Citations) > 0 {
+			fmt.Fprintf(&b, "   citations: %s\n", strings.Join(f.Citations, ", "))
+		}
+		b.WriteString("\n")
+	}
+	return []byte(b.String())
+}
+
+func priorityRank(p string) int {
+	if n, ok := priorityOrder[strings.ToLower(strings.TrimSpace(p))]; ok {
+		return n
+	}
+	return 9
+}
+
+func collapseSpace(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}

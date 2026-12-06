@@ -1,0 +1,62 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Official GitHub Action for pqcscope (Apache-2.0).
+name: pqcscope
+description: Scan a repository for quantum-vulnerable cryptography (Apache-2.0)
+author: Radu Marias
+branding:
+  icon: shield
+  color: purple
+inputs:
+  path:
+    description: Path to scan
+    required: false
+    default: "."
+  fail-on:
+    description: Fail the job (exit 2) on findings at or above this severity (low, medium, or high)
+    required: false
+    default: "high"
+  format:
+    description: Output format (cbom, sarif, or text)
+    required: false
+    default: "sarif"
+  output:
+    description: Output file path
+    required: false
+    default: "pqcscope.sarif"
+  rules-dir:
+    description: Optional directory of extra YAML rule packs
+    required: false
+    default: ""
+  go-version:
+    description: Go toolchain used to build pqcscope from this Action repository
+    required: false
+    default: "1.24"
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache-dependency-path: ${{ github.action_path }}/go.sum
+
+    - name: Build pqcscope
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/pqcscope-bin"
+        go build -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" "${{ github.action_path }}/cmd/pqcscope"
+
+    - name: Run pqcscope
+      shell: bash
+      run: |
+        extra=()
+        if [ -n "${{ inputs.rules-dir }}" ]; then
+          extra+=(--rules-dir "${{ inputs.rules-dir }}")
+        fi
+        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${{ inputs.path }}" \
+          --format "${{ inputs.format }}" \
+          --output "${{ inputs.output }}" \
+          --fail-on "${{ inputs.fail-on }}" \
+          "${extra[@]}"

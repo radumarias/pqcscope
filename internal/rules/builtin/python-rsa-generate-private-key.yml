@@ -1,0 +1,23 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: python-rsa-generate-private-key
+language: python
+library: cryptography
+primitive: signature
+quantum: vulnerable
+severity: medium
+priority: signatures
+oid: 1.2.840.113549.1.1.1
+title: RSA key generation with PyCA cryptography
+description: >
+  cryptography.hazmat.primitives.asymmetric.rsa.generate_private_key
+  produces a classical RSA key that is quantum-vulnerable.
+pattern: rsa.generate_private_key
+query: |
+  ; tree-sitter query will replace the substring pattern in a later week
+citations:
+  - ir8547-deprecated-after-2030
+  - eu-high-risk-2030
+  - dnsc-inventory
+remediation: python-rsa-migrate-mldsa

@@ -1,0 +1,170 @@
+// Copyright 2026 Radu Marias
+// SPDX-License-Identifier: Apache-2.0
+
+package sarif
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/radumarias/pqcscope/internal/finding"
+	"github.com/radumarias/pqcscope/internal/severity"
+)
+
+// Meta is tool metadata included in the SARIF run.
+type Meta struct {
+	ToolName       string
+	ToolVersion    string
+	InformationURI string
+}
+
+// Render encodes findings as SARIF 2.1.0.
+func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
+	if meta.ToolName == "" {
+		meta.ToolName = "pqcscope"
+	}
+	if meta.InformationURI == "" {
+		meta.InformationURI = "https://github.com/radumarias/pqcscope"
+	}
+
+	rules := make([]sarifRule, 0)
+	seen := map[string]struct{}{}
+	results := make([]sarifResult, 0, len(findings))
+	for _, f := range findings {
+		if _, ok := seen[f.RuleID]; !ok {
+			seen[f.RuleID] = struct{}{}
+			help := strings.TrimSpace(strings.Join(f.Citations, ", "))
+			rules = append(rules, sarifRule{
+				ID:               f.RuleID,
+				Name:             f.Title,
+				ShortDescription: text{Text: firstNonEmpty(f.Title, f.RuleID)},
+				FullDescription:  text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
+				Help:             text{Text: help},
+				Properties: map[string]any{
+					"severity":    f.Severity,
+					"priority":    f.Priority,
+					"primitive":   f.Primitive,
+					"quantum":     f.Quantum,
+					"oid":         f.OID,
+					"remediation": f.Remediation,
+				},
+			})
+		}
+		results = append(results, sarifResult{
+			RuleID:  f.RuleID,
+			Level:   sarifLevel(f.Severity),
+			Message: text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
+			Locations: []location{{
+				PhysicalLocation: physicalLocation{
+					ArtifactLocation: artifactLocation{URI: f.File},
+					Region: region{
+						StartLine:   f.Line,
+						StartColumn: f.Column,
+						Snippet:     text{Text: f.Snippet},
+					},
+				},
+			}},
+		})
+	}
+
+	doc := document{
+		Version: "2.1.0",
+		Schema:  "https://json.schemastore.org/sarif-2.1.0.json",
+		Runs: []run{{
+			Tool: tool{Driver: driver{
+				Name:           meta.ToolName,
+				Version:        meta.ToolVersion,
+				InformationURI: meta.InformationURI,
+				Rules:          rules,
+			}},
+			Results: results,
+		}},
+	}
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+func sarifLevel(sev string) string {
+	lvl, err := severity.Parse(sev)
+	if err != nil {
+		return "warning"
+	}
+	switch {
+	case lvl >= severity.High:
+		return "error"
+	case lvl >= severity.Low:
+		return "warning"
+	default:
+		return "note"
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+type document struct {
+	Version string `json:"version"`
+	Schema  string `json:"$schema"`
+	Runs    []run  `json:"runs"`
+}
+
+type run struct {
+	Tool    tool          `json:"tool"`
+	Results []sarifResult `json:"results"`
+}
+
+type tool struct {
+	Driver driver `json:"driver"`
+}
+
+type driver struct {
+	Name           string      `json:"name"`
+	Version        string      `json:"version,omitempty"`
+	InformationURI string      `json:"informationUri,omitempty"`
+	Rules          []sarifRule `json:"rules,omitempty"`
+}
+
+type sarifRule struct {
+	ID               string         `json:"id"`
+	Name             string         `json:"name,omitempty"`
+	ShortDescription text           `json:"shortDescription"`
+	FullDescription  text           `json:"fullDescription,omitempty"`
+	Help             text           `json:"help,omitempty"`
+	Properties       map[string]any `json:"properties,omitempty"`
+}
+
+type sarifResult struct {
+	RuleID    string     `json:"ruleId"`
+	Level     string     `json:"level"`
+	Message   text       `json:"message"`
+	Locations []location `json:"locations,omitempty"`
+}
+
+type location struct {
+	PhysicalLocation physicalLocation `json:"physicalLocation"`
+}
+
+type physicalLocation struct {
+	ArtifactLocation artifactLocation `json:"artifactLocation"`
+	Region           region           `json:"region"`
+}
+
+type artifactLocation struct {
+	URI string `json:"uri"`
+}
+
+type region struct {
+	StartLine   int  `json:"startLine,omitempty"`
+	StartColumn int  `json:"startColumn,omitempty"`
+	Snippet     text `json:"snippet,omitempty"`
+}
+
+type text struct {
+	Text string `json:"text,omitempty"`
+}

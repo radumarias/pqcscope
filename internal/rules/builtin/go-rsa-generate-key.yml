@@ -1,0 +1,24 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: go-rsa-generate-key
+language: go
+library: crypto/rsa
+primitive: signature
+quantum: vulnerable
+severity: medium
+priority: signatures
+oid: 1.2.840.113549.1.1.1
+title: RSA key generation with crypto/rsa
+description: >
+  rsa.GenerateKey produces a classical RSA key that is quantum-vulnerable.
+  Flag both assignment and return call styles; some existing scanners miss
+  the return form.
+pattern: rsa.GenerateKey
+query: |
+  ; tree-sitter query will replace the substring pattern in a later week
+citations:
+  - ir8547-deprecated-after-2030
+  - eu-high-risk-2030
+  - dnsc-inventory
+remediation: go-rsa-migrate-mldsa

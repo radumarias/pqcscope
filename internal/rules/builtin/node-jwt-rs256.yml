@@ -1,0 +1,24 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-jwt-rs256
+language: node
+library: jsonwebtoken
+primitive: signature
+quantum: vulnerable
+severity: medium
+priority: signatures
+oid: 1.2.840.113549.1.1.11
+title: JWT signed with RS256
+description: >
+  jwt.sign with algorithm RS256 uses RSA PKCS#1 v1.5 and SHA-256.
+  HMAC JWT algorithms are not quantum-vulnerable public-key findings
+  and must not be reported as PQC work.
+pattern: "algorithm: 'RS256'"
+query: |
+  ; tree-sitter query will replace the substring pattern in a later week
+citations:
+  - ir8547-deprecated-after-2030
+  - eu-high-risk-2030
+  - dnsc-inventory
+remediation: jwt-plan-mldsa-or-hybrid

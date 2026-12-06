@@ -1,1 +1,113 @@
 # pqcscope
+
+**Status: pre-alpha.** The CLI skeleton compiles and the rule/report pipeline is stubbed. Detection is still a simple pattern matcher; tree-sitter queries, lockfile parsers, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
+
+pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single static Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
+
+A week-1 benchmark (6 December 2026) of existing tools on 35 labelled fixtures caught about 8–10 findings. None detected Rust source APIs, and most CycloneDX documents failed schema checks because algorithm OIDs were missing. pqcscope aims to close that gap.
+
+## Why Go for the scanner
+
+The scanner itself is written in Go, not Rust. Local runs use `go install`, GitHub-hosted runners already have Go, CI compiles are faster, binaries are smaller, and cross-compilation is simpler. Rust is a first-release *scanned* language, not the implementation language.
+
+## Install
+
+A first release has not been tagged yet. From a machine with Go 1.24 or later:
+
+```bash
+go install github.com/radumarias/pqcscope/cmd/pqcscope@main
+```
+
+The module path is `github.com/radumarias/pqcscope` (not the bare name `pqcscope`) so `go install` can resolve the repository.
+
+Or build from a checkout:
+
+```bash
+git clone https://github.com/radumarias/pqcscope.git
+cd pqcscope
+go build -o pqcscope ./cmd/pqcscope
+```
+
+## Usage
+
+```bash
+# Human-readable report on stdout
+pqcscope scan .
+
+# CycloneDX 1.7 CBOM with algorithm OIDs
+pqcscope scan . --format cbom --output cbom.json
+
+# SARIF 2.1.0 for GitHub code scanning
+pqcscope scan . --format sarif --output pqcscope.sarif
+
+# CI gate: exit 2 when there is a finding of high severity or above
+pqcscope scan . --fail-on high
+
+# List built-in rules
+pqcscope rules list
+
+pqcscope version
+```
+
+| Flag | Description |
+| --- | --- |
+| `--format` | `cbom`, `sarif`, or `text` (default `text`) |
+| `--output` | Write the report to this file instead of stdout |
+| `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high` |
+| `--rules-dir` | Load additional YAML rule packs from this directory |
+
+## Output
+
+One scan can emit:
+
+- a **CycloneDX 1.7** cryptographic bill of materials (CBOM) in which every algorithm component carries an OID
+- **SARIF 2.1.0** for GitHub code scanning annotations
+- a **human-readable** report with a prioritized fix list
+
+Key exchange / harvest-now-decrypt-later (HNDL) findings are ranked above signatures. Citations map to NIST IR 8547 (deprecated after 2030, disallowed after 2035), the EU PQC roadmap (start by the end of 2026, high-risk use cases by the end of 2030), and the DNSC civil-infrastructure guide (inventory by the end of 2026, high-risk by 2030, complete by 2035). Those citations are informational. NIS2 and DORA do not name a dated PQC deadline in operative text, and this tool will not claim that they do.
+
+Private-key material is never written into reports.
+
+## Roadmap
+
+**v0.1 (weeks 1–5, plan of record):** Java, Python, Go, Node/TypeScript, and Rust, including lockfiles, committed certificates and keys, TLS and JWT-in-code rules, CycloneDX 1.7 + SARIF + Markdown/text output, and a GitHub Action that can upload SARIF.
+
+**v0.2 (weeks 6–9):** PHP, then Kotlin, then Swift.
+
+Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests, and a hosted dashboard.
+
+## GitHub Action
+
+This repository also ships a composite Action (Apache-2.0) that builds the CLI and scans the caller workspace. Example:
+
+```yaml
+- name: Scan repository for quantum-vulnerable crypto
+  uses: radumarias/pqcscope@main
+  with:
+    fail-on: high
+    format: sarif
+    output: pqcscope.sarif
+
+- name: Upload SARIF
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: pqcscope.sarif
+    wait-for-processing: true
+```
+
+The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
+
+## Contributing
+
+- The project is licensed under Apache-2.0. By contributing, you license your work under the same terms. A CLA is not required for this pre-alpha.
+- Detection must stay rule-based. Do not add an LLM to the scan path.
+- Built-in rules live in `internal/rules/builtin/` as YAML. Prefer a tree-sitter query (the `query` field) once the engine lands; the current skeleton matches the `pattern` substring only. New rules need a golden fixture under `testdata/fixtures/` and a passing unit test.
+- Prefer a missed call over a noisy match. Accuracy beats coverage.
+- Run `gofmt`, `go vet ./...`, and `go test ./...` before opening a pull request.
+- Do not invent library version gates or remediation APIs that have not been checked against current vendor documentation. Record unknown rather than guessing.
+
+## License
+
+Copyright 2026 Radu Marias.
+
+pqcscope is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
