@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # On-demand pqcscope scan of this repository (dogfooding the composite Action).
+# This file is for pqcscope itself (uses: ./, manual only). To add pqcscope to
+# another repository, copy the workflow in AGENTS.md section 1 instead.
 name: pqcscope scan
 
 on:

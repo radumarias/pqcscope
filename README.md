@@ -131,22 +131,9 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0) that builds the CLI and scans the caller workspace. Example:
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`), `format`, `output`, `rules-dir`, `go-version`.
 
-```yaml
-- name: Scan repository for quantum-vulnerable crypto
-  uses: radumarias/pqcscope@main
-  with:
-    fail-on: high
-    format: sarif
-    output: pqcscope.sarif
-
-- name: Upload SARIF
-  uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: pqcscope.sarif
-    wait-for-processing: true
-```
+The full copy-paste workflow for another repository, with `pull_request`, `push` and `workflow_dispatch` triggers (inputs `path` and `fail-on`), SARIF and CBOM steps, the SARIF upload and the required permissions, is kept in one place: [AGENTS.md, section 1](AGENTS.md#1-add-the-github-action-to-a-target-repository).
 
 The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 
