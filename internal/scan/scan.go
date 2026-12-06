@@ -38,6 +38,10 @@ type Options struct {
 	// rust, config). Empty means every supported language. Use ParseLanguages to
 	// normalise user input.
 	Languages []string
+
+	// pyIndex is the project symbol table for the Python detector, built
+	// by DirWithOptions (cgo builds only).
+	pyIndex *treesitter.PyIndex
 }
 
 // ParseLanguages normalises a --lang value such as "java,ts" into canonical
@@ -134,6 +138,9 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return f, nil
 	}
 
+	if treesitter.Available && opts.wants("python") {
+		opts.pyIndex = buildPyIndex(root)
+	}
 	var out []finding.Finding
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -239,7 +246,7 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 			lf = treesitter.AnalyzeGo(rel, body)
 		}
 	case "python":
-		lf = treesitter.AnalyzePython(rel, body)
+		lf = treesitter.AnalyzePythonProject(rel, body, opts.pyIndex)
 	case "rust":
 		if filepath.Base(path) == "Cargo.toml" {
 			lf = treesitter.AnalyzeCargo(rel, body)
@@ -513,4 +520,65 @@ func findCargoLock(manifest, root string) []byte {
 		}
 		dir = filepath.Dir(dir)
 	}
+}
+
+// maxPyIndexFiles bounds how many Python files the project symbol table
+// covers; a larger tree is analysed file by file without cross-file tracking.
+const maxPyIndexFiles = 20000
+
+// buildPyIndex reads the Python files under root (same filters as the scan)
+// and builds the project symbol table in two passes: imports and constants,
+// then wrapper functions.
+func buildPyIndex(root string) *treesitter.PyIndex {
+	type src struct {
+		rel  string
+		body []byte
+	}
+	var files []src
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if _, skip := skipDirs[d.Name()]; skip {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 || languageFor(path) != "python" || filepath.Base(path) == "go.mod" {
+			return nil
+		}
+		if len(files) >= maxPyIndexFiles {
+			return filepath.SkipAll
+		}
+		body, err := os.ReadFile(path)
+		if err != nil || len(body) > maxFileBytes || bytes.IndexByte(body, 0) >= 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return nil
+		}
+		files = append(files, src{filepath.ToSlash(rel), body})
+		return nil
+	})
+	if len(files) < 2 {
+		return nil
+	}
+	rels := make([]string, len(files))
+	for i, f := range files {
+		rels[i] = f.rel
+	}
+	rootName := filepath.Base(root)
+	if abs, err := filepath.Abs(root); err == nil {
+		rootName = filepath.Base(abs)
+	}
+	ix := treesitter.NewPyIndex(rootName, rels)
+	for _, f := range files {
+		ix.Add(f.rel, f.body)
+	}
+	for _, f := range files {
+		ix.AddWrappers(f.rel, f.body)
+	}
+	return ix
 }

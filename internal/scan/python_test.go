@@ -5,6 +5,7 @@ package scan
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -71,7 +72,7 @@ func TestPipelinePythonExactFindings(t *testing.T) {
 	sort.Strings(want)
 	var got []string
 	for _, s := range summarise(fs) {
-		if !hasAnyPrefix(s, "treesitter/", "comments/", "uv/", "pyproject/") {
+		if !hasAnyPrefix(s, "treesitter/", "comments/", "uv/", "pyproject/", "xfile/") {
 			got = append(got, s)
 		}
 	}
@@ -219,4 +220,68 @@ func hasAnyPrefix(s string, prefixes ...string) bool {
 		}
 	}
 	return false
+}
+
+// Cross-file tracking (cgo only): re-exports through __all__ and a package
+// __init__, relative and absolute project imports, wrapper functions called
+// from other modules, and constants (JWT algorithm lists, key sizes) defined
+// in another module. Every "# EXPECT" line is reported, nothing else is, and
+// shadow.py (look-alike names) stays silent.
+func TestPipelineCrossFileTracking(t *testing.T) {
+	t.Parallel()
+	if !treesitter.Available {
+		t.Skip("cross-file tracking needs the tree-sitter layer (cgo)")
+	}
+	root := filepath.Join(fixturesRoot(t), "python", "xfile")
+	fs, err := DirWithOptions(root, mustRules(t), Options{Languages: []string{"python"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	by := map[string][]finding.Finding{}
+	for _, f := range fs {
+		k := fmt.Sprintf("%s:%d", f.File, f.Line)
+		got[k] = true
+		by[k] = append(by[k], f)
+	}
+	want := map[string]bool{}
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".py") {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		rel, _ := filepath.Rel(root, p)
+		for i, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "# EXPECT") {
+				want[fmt.Sprintf("%s:%d", filepath.ToSlash(rel), i+1)] = true
+			}
+		}
+		return nil
+	})
+	for k := range got {
+		if !want[k] {
+			t.Errorf("unexpected finding at %s: %s", k, by[k][0].RuleID)
+		}
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("EXPECT %s not reported", k)
+		}
+	}
+	for key, frag := range map[string]string{
+		"shop/service.py:13": "shop/__init__.py -> shop/keys.py",
+		"shop/service.py:21": "defined in shop/helpers.py:6",
+		"shop/service.py:37": "ALGS is defined in shop/settings.py:2",
+		"shop/service.py:40": "Config.ALGORITHMS is defined in shop/settings.py",
+	} {
+		if len(by[key]) == 0 || !strings.Contains(by[key][0].Message, frag) {
+			t.Errorf("%s: want %q in %v", key, frag, by[key])
+		}
+	}
+	if f := by["shop/service.py:29"]; len(f) == 0 || f[0].Algorithm != "RSA-1024" {
+		t.Errorf("imported key size not evaluated: %+v", f)
+	}
+	if n := len(by["shop/service.py:37"]); n != 2 { // RS256 and ES256; HS256 is not reported
+		t.Errorf("ALGS imported list: %d findings, want 2", n)
+	}
 }
