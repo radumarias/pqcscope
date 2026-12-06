@@ -30,6 +30,10 @@ go build -o pqcscope ./cmd/pqcscope
 
 The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without one, or with `CGO_ENABLED=0`, the binary still builds: Java uses the pure-Go lexer, and Rust and Go fall back to the YAML substring rules.
 
+## For AI agents
+
+[AGENTS.md](AGENTS.md) lets any AI coding agent add pqcscope to a repo step by step; see [docs/using-agents-md.md](docs/using-agents-md.md) for how to point an agent at it.
+
 ## Usage
 
 ```bash
