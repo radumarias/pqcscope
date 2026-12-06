@@ -160,3 +160,53 @@ func TestParseLanguages(t *testing.T) {
 		t.Fatal("expected error for unknown language")
 	}
 }
+
+func TestConfigDetectorSelectedByLang(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(fixturesRoot(t), "config")
+	findings, err := DirWithOptions(root, mustRules(t), Options{Languages: []string{"config"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]bool{}
+	for _, f := range findings {
+		if f.Language != "config" || f.Verdict != "broken" || f.Category != "quantum-vulnerable" {
+			t.Fatalf("bad finding %+v", f)
+		}
+		files[f.File] = true
+	}
+	for _, want := range []string{"nginx-classical.conf", "sshd_config_classical", "curves_classical.go", "haproxy-classical.cfg", "tls-classical.properties"} {
+		if !files[want] {
+			t.Errorf("no finding in %s", want)
+		}
+	}
+	for _, neg := range []string{"nginx-hybrid.conf", "sshd_config_hybrid", "curves_hybrid.go", "apache-hybrid.conf"} {
+		if files[neg] {
+			t.Errorf("hybrid config %s was flagged", neg)
+		}
+	}
+
+	// --lang java must not run the config detector on the same tree.
+	java, err := DirWithOptions(root, mustRules(t), Options{Languages: []string{"java"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range java {
+		if f.Language == "config" {
+			t.Fatalf("--lang java produced a config finding: %+v", f)
+		}
+	}
+
+	// The default scan includes the config detector.
+	all, err := Dir(root, mustRules(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawConfig bool
+	for _, f := range all {
+		sawConfig = sawConfig || f.Language == "config"
+	}
+	if !sawConfig {
+		t.Fatal("default scan did not run the config detector")
+	}
+}

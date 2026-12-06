@@ -134,3 +134,29 @@ func TestScanLangJava(t *testing.T) {
 		t.Error("expected --fail-on high to trip on Java fixtures")
 	}
 }
+
+func TestScanLangConfig(t *testing.T) {
+	t.Parallel()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	fixtures := filepath.Join(filepath.Dir(file), "..", "..", "testdata", "fixtures", "config")
+	cmd := NewRoot()
+	buf := new(bytes.Buffer)
+	cmd.SetOut(buf)
+	cmd.SetErr(buf)
+	cmd.SetArgs([]string{"scan", "--lang", "config", fixtures})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{"hybrid PQ key exchange disabled/omitted", "add X25519MLKEM768", "nginx ssl_ecdh_curve", "OpenSSH KexAlgorithms"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q", want)
+		}
+	}
+	if strings.Contains(out, "nginx-hybrid.conf") {
+		t.Error("hybrid nginx config was flagged")
+	}
+}

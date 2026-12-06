@@ -619,7 +619,7 @@ func (a *analyzer) findings() []finding.Finding {
 			Line:        r.line,
 			Column:      r.col,
 			Snippet:     a.snippet(r.line, r.rule == "java-hardcoded-key"),
-			Severity:    Severity(c.Category),
+			Severity:    severityOf(c),
 			Primitive:   c.Primitive,
 			Quantum:     c.Quantum,
 			Priority:    c.Priority,
@@ -671,7 +671,7 @@ func classifyJWT(name string) (class, bool) {
 	case hash != "" && (strings.HasPrefix(u, "ES") || strings.HasPrefix(u, "ECDSA")):
 		c := quantumVulnerable(label, "signature", oidFor("SHA"+hash+"WITHECDSA"), "signatures", recSig)
 		if hash == "256" && !strings.HasSuffix(u, "K") {
-			c.Reason += " " + noteChromeP256
+			c = escalateP256(c) // ES256 is ECDSA over P-256 by definition
 		}
 		return c, true
 	case u == "EDDSA":
@@ -713,4 +713,11 @@ func (a *analyzer) handleTLSGroups(open int) {
 			}
 		}
 	}
+}
+
+func severityOf(c class) string {
+	if c.Severity != "" {
+		return c.Severity
+	}
+	return Severity(c.Category)
 }

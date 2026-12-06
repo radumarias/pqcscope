@@ -13,6 +13,7 @@ import (
 )
 
 var priorityOrder = map[string]int{
+	"ecdsa-p256":     0, // ECDSA P-256: Chrome stops trusting CA keys using it from 2027-03-15
 	"hndl":           0,
 	"key-exchange":   0,
 	"signatures":     1,

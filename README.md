@@ -55,7 +55,7 @@ pqcscope version
 | `--output` | Write the report to this file instead of stdout |
 | `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high` |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
-| `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`); comma-separated or repeated. Default: all |
+| `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
 
 ### Java detector
 
@@ -73,7 +73,25 @@ Every finding has an algorithm, API, OID, a **verdict**, and a **category** that
 
 `quantum-vulnerable` means *classically secure, quantum-vulnerable (Shor)*: NIST IR 8547 deprecates it after 2030 and disallows it after 2035 (NIST announced on 2026-12-03 that a stricter timeline is coming). The recommendation is to migrate to hybrid X25519MLKEM768 / ML-KEM-768 for key exchange and ML-DSA for signatures. ECDSA P-256 additionally carries a note that Chrome stops trusting CA keys using ECDSA P-256 from 2027-03-15 ([source](https://blog.google/security/keeping-https-connections-safe-in-chrome/)). The words "classically broken" are reserved for the `classical-broken` category.
 
+ECDSA P-256 (`secp256r1`/`prime256v1`/`P-256`, `SHA256withECDSA`, JWT `ES256`) is escalated above every other quantum-vulnerable curve: severity `critical` and the `ecdsa-p256` priority, which the text report ranks first. X25519/XDH stay `quantum-vulnerable` with the recommendation to migrate to hybrid X25519MLKEM768; they are never `acceptable`.
+
 The verdict, category and API are carried into the text report, SARIF result properties, and CBOM component properties. Severity feeds `--fail-on` as before.
+
+### Config detector: hybrid PQ key exchange disabled or omitted
+
+`pqcscope scan --lang config <path>` (also part of the default scan) looks for settings that switch off or leave out hybrid post-quantum key exchange. OpenSSL 3.5+, Go 1.24+, current JDKs and OpenSSH 9.0+ negotiate hybrids such as `X25519MLKEM768` or `mlkem768x25519-sha256` by default, so an explicit list without a hybrid group turns them off. Findings use verdict `broken`, category `quantum-vulnerable`, severity `high`, priority `key-exchange` (harvest-now-decrypt-later), and the message "hybrid PQ key exchange disabled/omitted: ... add X25519MLKEM768".
+
+| Setting | Flagged when |
+| --- | --- |
+| nginx `ssl_ecdh_curve` | the list has no hybrid group (`auto` is not flagged) |
+| OpenSSL config `Groups` / `Curves` (`openssl.cnf`), `-groups` / `-curves` flags | no hybrid group, or the hybrid is removed with `-X25519MLKEM768` |
+| HAProxy `ssl-default-bind-curves`, `ssl-default-server-curves`, `bind ... curves` | no hybrid group |
+| Apache `SSLOpenSSLConfCmd Curves\|Groups` | no hybrid group |
+| Go `tls.Config{CurvePreferences: ...}` | no `tls.X25519MLKEM768`; also `GODEBUG=tlsmlkem=0` / `//go:debug tlsmlkem=0` |
+| Java `jdk.tls.namedGroups` (properties, `-D`, `System.setProperty`) | no hybrid group |
+| OpenSSH `KexAlgorithms` | no `mlkem768x25519-sha256` / `sntrup761x25519-sha512`, or the hybrid is removed with `-`; `+` / `^` prefixes keep the defaults and are not flagged |
+
+Lists that contain a hybrid group, `DEFAULT`, and commented-out lines are not flagged. The config detector reads configuration file types (`*.conf`, `*.cnf`, `*.cfg`, `*.properties`, `*.sh`, `*.yml`, `sshd_config*`, `Dockerfile*`, ...) plus Go and Java sources for the settings above, and is selected by `--lang config`, not by the file's own language. Its findings carry the language `config`.
 
 ## Output
 

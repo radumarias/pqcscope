@@ -341,8 +341,12 @@ func TestQuantumVulnerableLabelling(t *testing.T) {
 			if g.Category != CatQuantumVulnerable || g.Verdict != VerdictBroken || g.Quantum != "vulnerable" {
 				t.Errorf("category=%s verdict=%s quantum=%s, want quantum-vulnerable/broken/vulnerable", g.Category, g.Verdict, g.Quantum)
 			}
-			if g.Severity != "high" {
-				t.Errorf("severity = %s, want high", g.Severity)
+			wantSev := "high"
+			if g.Algorithm == "P-256" || g.Algorithm == "SHA256withECDSA" {
+				wantSev = "critical" // ECDSA P-256 is escalated above other curves
+			}
+			if g.Severity != wantSev {
+				t.Errorf("severity = %s, want %s", g.Severity, wantSev)
 			}
 			for _, sub := range []string{"classically secure, quantum-vulnerable (Shor)", "NIST IR 8547 deprecates it after 2030 and disallows it after 2035"} {
 				if !strings.Contains(g.Message, sub) {
@@ -390,6 +394,47 @@ func TestP256ChromeNote(t *testing.T) {
 	g := analyzeSrc(`class A{ Object o = new ECGenParameterSpec("secp384r1"); }`)[0]
 	if strings.Contains(g.Message, "2027-03-15") {
 		t.Errorf("P-384 finding carries the P-256 Chrome note: %s", g.Message)
+	}
+}
+
+func TestP256RankedAboveOtherCurves(t *testing.T) {
+	p256 := analyzeSrc(`class A{ Object o = new ECGenParameterSpec("prime256v1"); }`)[0]
+	p384 := analyzeSrc(`class A{ Object o = new ECGenParameterSpec("secp384r1"); }`)[0]
+	x25519 := analyzeSrc(`class A{ Object o = new NamedParameterSpec("X25519"); }`)[0]
+	if p256.Severity != "critical" || p256.Priority != "ecdsa-p256" {
+		t.Errorf("P-256: severity %s priority %s", p256.Severity, p256.Priority)
+	}
+	for _, g := range []finding.Finding{p384, x25519} {
+		if g.Severity != "high" || g.Priority == "ecdsa-p256" {
+			t.Errorf("%s: severity %s priority %s, want high / not ecdsa-p256", g.Algorithm, g.Severity, g.Priority)
+		}
+	}
+	for _, src := range []string{
+		`class A{ Object o = Signature.getInstance("SHA256withECDSA"); }`,
+		`class A{ Object o = Jwts.SIG.ES256; }`,
+		"class A{ void f() throws Exception {\nKeyPairGenerator g = KeyPairGenerator.getInstance(\"EC\");\ng.initialize(256);\n}}",
+	} {
+		g := analyzeSrc(src)[0]
+		if g.Severity != "critical" || g.Priority != "ecdsa-p256" {
+			t.Errorf("%s: severity %s priority %s", src, g.Severity, g.Priority)
+		}
+	}
+	// SHA-384 ECDSA is not escalated.
+	if g := analyzeSrc(`class A{ Object o = Signature.getInstance("SHA384withECDSA"); }`)[0]; g.Severity != "high" {
+		t.Errorf("SHA384withECDSA severity %s", g.Severity)
+	}
+}
+
+func TestX25519RecommendsHybrid(t *testing.T) {
+	for _, src := range []string{
+		`class A{ Object o = KeyAgreement.getInstance("XDH"); }`,
+		`class A{ Object o = KeyPairGenerator.getInstance("XDH"); }`,
+		`class A{ Object o = new NamedParameterSpec("X25519"); }`,
+	} {
+		g := analyzeSrc(src)[0]
+		if g.Verdict == VerdictAcceptable || g.Category != CatQuantumVulnerable || !strings.Contains(g.Remediation, "X25519MLKEM768") {
+			t.Errorf("%s: verdict %s category %s remediation %q", src, g.Verdict, g.Category, g.Remediation)
+		}
 	}
 }
 

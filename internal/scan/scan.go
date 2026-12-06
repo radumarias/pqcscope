@@ -13,6 +13,7 @@ import (
 
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/rules"
+	configdetect "github.com/radumarias/pqcscope/internal/scan/config"
 	javadetect "github.com/radumarias/pqcscope/internal/scan/java"
 )
 
@@ -31,7 +32,7 @@ var skipDirs = map[string]struct{}{
 // Options narrows a scan.
 type Options struct {
 	// Languages limits the scan to these languages (java, python, go, node,
-	// rust). Empty means every supported language. Use ParseLanguages to
+	// rust, config). Empty means every supported language. Use ParseLanguages to
 	// normalise user input.
 	Languages []string
 }
@@ -50,6 +51,8 @@ func ParseLanguages(values []string) ([]string, error) {
 			switch p {
 			case "js", "javascript", "ts", "typescript", "node":
 				p = "node"
+			case "conf", "configs", "configuration":
+				p = "config"
 			case "golang":
 				p = "go"
 			case "py":
@@ -136,7 +139,12 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 
 func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
 	lang := languageFor(path)
-	if lang == "" || !opts.wants(lang) {
+	runLang := lang != "" && opts.wants(lang)
+	// The config detector (hybrid PQ key exchange disabled or omitted) also
+	// reads Go and Java sources, so it is selected by "config", not by the
+	// file's own language.
+	runConfig := opts.wants("config") && configdetect.Recognize(path)
+	if !runLang && !runConfig {
 		return nil, nil
 	}
 	body, err := os.ReadFile(path)
@@ -156,12 +164,19 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	rel = filepath.ToSlash(rel)
 
 	var out []finding.Finding
+	if runConfig {
+		out = append(out, configdetect.Analyze(rel, body)...)
+	}
+	if !runLang {
+		return out, nil
+	}
 	covered := map[int]bool{}
 	if lang == "java" {
-		out = javadetect.Analyze(rel, body)
-		for _, f := range out {
+		jf := javadetect.Analyze(rel, body)
+		for _, f := range jf {
 			covered[f.Line] = true
 		}
+		out = append(out, jf...)
 	}
 	lines := strings.Split(string(body), "\n")
 	for _, rule := range loaded {
@@ -241,7 +256,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// Languages scanned in v0.1. Used by tests and help text.
+// Languages scanned in v0.1 ("config" is the TLS/SSH configuration detector). Used by tests and help text.
 func Languages() []string {
-	return []string{"java", "python", "go", "node", "rust"}
+	return []string{"java", "python", "go", "node", "rust", "config"}
 }

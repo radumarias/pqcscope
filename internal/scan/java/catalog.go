@@ -34,7 +34,8 @@ type class struct {
 	OID       string
 	Category  string
 	Quantum   string // vulnerable, weakened, classical, safe
-	Priority  string // key-exchange, signatures, classical-weak, inventory, hndl
+	Priority  string // key-exchange, signatures, ecdsa-p256, classical-weak, inventory, hndl
+	Severity  string // overrides Severity(Category) when set
 	Reason    string
 	Rec       string
 }
@@ -96,6 +97,16 @@ func quantumVulnerable(alg, prim, oid, prio, rec string) class {
 		Quantum: "vulnerable", Priority: prio, Rec: rec,
 		Reason: fmt.Sprintf("%s is classically secure, quantum-vulnerable (Shor); NIST IR 8547 deprecates it after 2030 and disallows it after 2035; migrate to %s.", alg, rec),
 	}
+}
+
+// escalateP256 raises an ECDSA P-256 finding above every other quantum-vulnerable
+// curve: severity critical and priority "ecdsa-p256" (ranked first in the text
+// report), with the Chrome 2027-03-15 note.
+func escalateP256(c class) class {
+	c.Severity = "critical"
+	c.Priority = "ecdsa-p256"
+	c.Reason += " " + noteChromeP256
+	return c
 }
 
 func classicalBroken(alg, prim, oid, quantum, why, rec string) class {
@@ -243,7 +254,7 @@ func classifySignature(alg string) (class, bool) {
 	}
 	c := quantumVulnerable(orig, "signature", oid, "signatures", recSig)
 	if fam == "ECDSA" && (hash == "SHA256" || hash == "SHA-256") {
-		c.Reason += " " + noteChromeP256
+		c = escalateP256(c) // SHA256withECDSA is almost always paired with P-256
 	}
 	return c, true
 }
@@ -504,9 +515,7 @@ func classifyCurve(name string) class {
 	case "Ed25519", "Ed448":
 		return quantumVulnerable(name, "signature", oidFor(name), "signatures", recSig)
 	case "P-256":
-		c := quantumVulnerable(name, "key-agree", oidFor(name), "key-exchange", recCurve)
-		c.Reason += " " + noteChromeP256
-		return c
+		return escalateP256(quantumVulnerable(name, "key-agree", oidFor(name), "key-exchange", recCurve))
 	case "P-192":
 		c := classicalBroken(name, "key-agree", oidFor(name), "vulnerable", "a 192-bit curve gives only about 96-bit classical security and is also quantum-vulnerable (Shor).", recKEM)
 		c.Priority = "key-exchange"
