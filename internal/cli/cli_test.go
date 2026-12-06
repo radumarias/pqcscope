@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/radumarias/pqcscope/internal/scan/treesitter"
 )
 
 func TestVersionCommand(t *testing.T) {
@@ -158,5 +160,55 @@ func TestScanLangConfig(t *testing.T) {
 	}
 	if strings.Contains(out, "nginx-hybrid.conf") {
 		t.Error("hybrid nginx config was flagged")
+	}
+}
+
+func TestScanLangRustAndGo(t *testing.T) {
+	t.Parallel()
+	if !treesitter.Available {
+		t.Skip("tree-sitter layer needs cgo")
+	}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	fixtures := filepath.Join(filepath.Dir(file), "..", "..", "testdata", "fixtures")
+	for _, tc := range []struct {
+		lang string
+		want []string
+		not  []string
+	}{
+		{"rust", []string{"rust-rsa-private-key-new", "rust-ecdsa", "rust-rustls-ring-provider", "verdict: broken (quantum-vulnerable)"}, []string{"fixtures.go", ".java"}},
+		{"go", []string{"go-rsa-generate-key", "go-crypto-ecdh", "go-tls-curve-preferences", "go-toolchain-pin"}, []string{"lib.rs", ".java"}},
+		{"java", []string{"java-jca-key-pair", "java-jwt-algorithm"}, []string{"lib.rs", "fixtures.go"}},
+	} {
+		cmd := NewRoot()
+		buf := new(bytes.Buffer)
+		cmd.SetOut(buf)
+		cmd.SetErr(buf)
+		cmd.SetArgs([]string{"scan", "--lang", tc.lang, "--format", "sarif", filepath.Join(fixtures, tc.lang, "week1")})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s: %v", tc.lang, err)
+		}
+		out := buf.String()
+		cmd = NewRoot()
+		tbuf := new(bytes.Buffer)
+		cmd.SetOut(tbuf)
+		cmd.SetErr(tbuf)
+		cmd.SetArgs([]string{"scan", "--lang", tc.lang, filepath.Join(fixtures, tc.lang, "week1")})
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%s text: %v", tc.lang, err)
+		}
+		out += tbuf.String()
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("--lang %s output missing %q", tc.lang, w)
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(out, n) {
+				t.Errorf("--lang %s output mentions %q", tc.lang, n)
+			}
+		}
 	}
 }

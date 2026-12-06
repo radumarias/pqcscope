@@ -1,0 +1,15 @@
+[package]
+name = "pqc-fixtures"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rustls = { version = "=0.23.20", default-features = false, features = ["ring", "std"] } # EXPECT toolchain_pin (pre-0.23.27, ring provider)
+rsa = "0.9"
+p256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
+md-5 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+aes-gcm = "0.10"
+jsonwebtoken = "9"
+rand = "0.8"

@@ -44,6 +44,8 @@ runs:
 
     - name: Build pqcscope
       shell: bash
+      env:
+        CGO_ENABLED: "1"
       run: |
         mkdir -p "$RUNNER_TEMP/pqcscope-bin"
         go build -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" "${{ github.action_path }}/cmd/pqcscope"

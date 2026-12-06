@@ -379,35 +379,7 @@ func (a *analyzer) handleGetInstance(i int, recv, kind string) {
 	if !ok {
 		return
 	}
-	var (
-		c   class
-		got bool
-	)
-	hidden := false
-	switch kind {
-	case "digest":
-		c, got = classifyDigest(alg)
-	case "cipher":
-		c, got = classifyCipher(alg)
-	case "signature":
-		c, got = classifySignature(alg)
-	case "keyagree", "kem":
-		c, got = classifyKeyAgreement(alg)
-	case "asym", "kpg":
-		c, got = classifyAsymKey(alg)
-	case "mac":
-		c, got = classifyMac(alg)
-	case "skf":
-		if c, got = classifyKDF(alg); !got {
-			c, got = classifySymmetricName(alg)
-		}
-	case "keygen":
-		if c, got = classifyMac(alg); !got {
-			if c, got = classifySymmetricName(alg); !got && strings.EqualFold(alg, "AES") {
-				c, got, hidden = acceptable("AES", "block-cipher", oidFor("AES"), "key size set by initialize()."), true, true
-			}
-		}
-	}
+	c, got, hidden := classifyForKind(kind, alg)
 	if !got {
 		return
 	}
@@ -572,17 +544,7 @@ var longBlobRe = regexp.MustCompile(`[A-Za-z0-9+/=_-]{40,}`)
 // snippet returns the trimmed source line. For hardcoded key findings long
 // base64/hex runs are masked so key material never reaches a report.
 func (a *analyzer) snippet(line int, redact bool) string {
-	if line < 1 || line > len(a.lines) {
-		return ""
-	}
-	s := strings.TrimSpace(a.lines[line-1])
-	if redact {
-		s = longBlobRe.ReplaceAllString(s, "[redacted]")
-	}
-	if len(s) > 200 {
-		s = s[:200] + "…"
-	}
-	return s
+	return snippetOf(a.lines, line, redact)
 }
 
 func (a *analyzer) findings() []finding.Finding {
@@ -600,37 +562,11 @@ func (a *analyzer) findings() []finding.Finding {
 	})
 	out := make([]finding.Finding, 0, len(recs))
 	for _, r := range recs {
-		c := r.cls
-		msg := c.Reason
-		if r.note != "" {
-			msg += " " + r.note
-		}
-		var citations []string
-		if c.Category == CatQuantumVulnerable || c.Category == CatHardcodedKey {
-			citations = []string{"ir8547-deprecated-after-2030", "eu-high-risk-2030", "dnsc-inventory"}
-		}
-		out = append(out, finding.Finding{
-			RuleID:      r.rule,
-			Title:       ruleTitles[r.rule],
-			Message:     msg,
-			Language:    Language,
-			Library:     r.library,
-			File:        a.path,
-			Line:        r.line,
-			Column:      r.col,
-			Snippet:     a.snippet(r.line, r.rule == "java-hardcoded-key"),
-			Severity:    severityOf(c),
-			Primitive:   c.Primitive,
-			Quantum:     c.Quantum,
-			Priority:    c.Priority,
-			Citations:   citations,
-			Remediation: remediation(c),
-			OID:         c.OID,
-			Algorithm:   c.Algorithm,
-			API:         r.api,
-			Verdict:     Verdict(c.Category),
-			Category:    c.Category,
-		})
+		out = append(out, BuildFinding(FindingSpec{
+			Path: a.path, Lines: a.lines, Language: Language,
+			Rule: r.rule, Title: ruleTitles[r.rule], API: r.api, Library: r.library,
+			Class: r.cls, Line: r.line, Col: r.col, Note: r.note,
+		}))
 	}
 	return out
 }

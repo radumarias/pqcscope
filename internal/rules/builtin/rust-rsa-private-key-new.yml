@@ -15,7 +15,8 @@ description: >
   Week-1 tools detected no Rust source APIs.
 pattern: RsaPrivateKey::new
 query: |
-  ; tree-sitter query will replace the substring pattern in a later week
+  ; Superseded by internal/scan/treesitter (cgo builds), which reports this rule ID.
+  ; The substring pattern is only used by CGO_ENABLED=0 builds.
 citations:
   - ir8547-deprecated-after-2030
   - eu-high-risk-2030

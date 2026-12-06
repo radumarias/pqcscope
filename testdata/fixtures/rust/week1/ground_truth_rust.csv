@@ -1,0 +1,11 @@
+path,line,kind,name
+week1/src/lib.rs,12,EXPECT,rsa_keygen
+week1/src/lib.rs,17,EXPECT,ecdsa_sign
+week1/src/lib.rs,22,EXPECT,ecdh
+week1/src/lib.rs,26,EXPECT,weak_hash
+week1/src/lib.rs,31,EXPECT,jwt_rs256
+week1/src/lib.rs,35,EXPECT,tls_classical_groups
+week1/src/lib.rs,41,NEG,sha256
+week1/src/lib.rs,42,NEG,hmac
+week1/src/lib.rs,44,NEG,aes_gcm
+week1/Cargo.toml,7,EXPECT,toolchain_pin

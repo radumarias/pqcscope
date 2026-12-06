@@ -9,12 +9,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/rules"
 	configdetect "github.com/radumarias/pqcscope/internal/scan/config"
 	javadetect "github.com/radumarias/pqcscope/internal/scan/java"
+	"github.com/radumarias/pqcscope/internal/scan/treesitter"
 )
 
 const maxFileBytes = 2 << 20
@@ -97,9 +99,9 @@ func Dir(root string, loaded []rules.Rule) ([]finding.Finding, error) {
 
 // DirWithOptions walks root and applies loaded rules. The current engine matches the
 // rule Pattern substring and records a finding for every matching line.
-// Tree-sitter Query execution is not wired up yet; Query is stored on the
-// rule for the later engine. Java files are additionally analysed by the
-// internal/scan/java detector.
+// Rust, Go and Java files are additionally analysed by the tree-sitter layer
+// (internal/scan/treesitter; Java also by the lexer fallback), and YAML
+// substring hits on lines those detectors already reported are dropped.
 func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
 	info, err := os.Stat(root)
 	if err != nil {
@@ -170,18 +172,45 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if !runLang {
 		return out, nil
 	}
-	covered := map[int]bool{}
-	if lang == "java" {
-		jf := javadetect.Analyze(rel, body)
-		for _, f := range jf {
-			covered[f.Line] = true
+	// Language detectors. Rust, Go and Java go through the tree-sitter layer
+	// (internal/scan/treesitter); Java keeps the lexer + regex detector as a
+	// fallback and the two are merged by mergeJava. go.mod and Cargo.toml are
+	// read by line-based manifest checks.
+	var lf []finding.Finding
+	switch lang {
+	case "java":
+		lf = mergeJava(treesitter.AnalyzeJava(rel, body), javadetect.Analyze(rel, body))
+	case "go":
+		if filepath.Base(path) == "go.mod" {
+			lf = treesitter.AnalyzeGoMod(rel, body)
+		} else {
+			lf = treesitter.AnalyzeGo(rel, body)
 		}
-		out = append(out, jf...)
+	case "rust":
+		if filepath.Base(path) == "Cargo.toml" {
+			lf = treesitter.AnalyzeCargo(rel, body)
+		} else {
+			lf = treesitter.AnalyzeRust(rel, body)
+		}
+	}
+	if runConfig && lang == "go" {
+		lf = dropConfigDuplicates(lf, out)
+	}
+	covered := map[int]bool{}
+	for _, f := range lf {
+		covered[f.Line] = true
+	}
+	out = append(out, lf...)
+	if isManifest(path) {
+		return out, nil
 	}
 	lines := strings.Split(string(body), "\n")
 	for _, rule := range loaded {
 		if !languageMatch(rule.Language, lang) {
 			continue
+		}
+		if treesitter.Available && supersededRules[rule.ID] {
+			continue // the tree-sitter detector reports this under the same rule ID
 		}
 		if rule.Pattern == "" {
 			continue
@@ -191,8 +220,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 			if col < 0 {
 				continue
 			}
-			if lang == "java" && covered[i+1] {
-				continue // the Java detector already reported this line
+			if covered[i+1] {
+				continue // a language detector already reported this line
 			}
 			out = append(out, finding.Finding{
 				RuleID:      rule.ID,
@@ -218,6 +247,12 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 }
 
 func languageFor(path string) string {
+	switch filepath.Base(path) {
+	case "go.mod":
+		return "go"
+	case "Cargo.toml":
+		return "rust"
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".java":
 		return "java"
@@ -232,6 +267,71 @@ func languageFor(path string) string {
 	default:
 		return ""
 	}
+}
+
+// supersededRules are built-in substring rules that the tree-sitter layer
+// replaces (it emits the same rule IDs without matching comments or strings).
+// They still run in CGO_ENABLED=0 builds, where the tree-sitter layer is absent.
+var supersededRules = map[string]bool{
+	"go-rsa-generate-key":      true,
+	"rust-rsa-private-key-new": true,
+}
+
+func isManifest(path string) bool {
+	b := filepath.Base(path)
+	return b == "go.mod" || b == "Cargo.toml"
+}
+
+// mergeJava combines the tree-sitter Java findings (primary) with the
+// lexer/regex fallback (javadetect.Analyze). The key is (line, rule ID): a
+// fallback finding is kept only when the tree-sitter layer reported nothing
+// for the same rule on the same line. This keeps every tree-sitter result,
+// fills in what only the fallback covers (hardcoded keys via pemHeaderRe /
+// longBlobRe masking, JWT constants, TLS named groups, digest helpers, key
+// specs) and anything the tree-sitter pass could not resolve, and never
+// reports the same getInstance / key size / curve twice. Without cgo the
+// tree-sitter side is empty and the fallback is used as is.
+func mergeJava(ts, fallback []finding.Finding) []finding.Finding {
+	type key struct {
+		line int
+		rule string
+	}
+	seen := map[key]bool{}
+	out := make([]finding.Finding, 0, len(ts)+len(fallback))
+	for _, f := range ts {
+		seen[key{f.Line, f.RuleID}] = true
+		out = append(out, f)
+	}
+	for _, f := range fallback {
+		if !seen[key{f.Line, f.RuleID}] {
+			out = append(out, f)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Line != out[j].Line {
+			return out[i].Line < out[j].Line
+		}
+		return out[i].Column < out[j].Column
+	})
+	return out
+}
+
+// dropConfigDuplicates removes the Go detector's CurvePreferences finding
+// when the config detector already reported the same line (both run in the
+// default scan).
+func dropConfigDuplicates(lf, config []finding.Finding) []finding.Finding {
+	lines := map[int]bool{}
+	for _, f := range config {
+		lines[f.Line] = true
+	}
+	out := lf[:0]
+	for _, f := range lf {
+		if f.RuleID == "go-tls-curve-preferences" && lines[f.Line] {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 func languageMatch(ruleLang, fileLang string) bool {

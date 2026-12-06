@@ -1,8 +1,8 @@
 # pqcscope
 
-**Status: pre-alpha.** The CLI skeleton compiles and the rule/report pipeline is stubbed. Detection is still a simple pattern matcher; tree-sitter queries, lockfile parsers, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
+**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go and Java are scanned by a tree-sitter layer (plus the Java lexer fallback and the config detector). Python, Node, lockfile parsers, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
 
-pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single static Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
+pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
 
 A week-1 benchmark (6 December 2026) of existing tools on 35 labelled fixtures caught about 8–10 findings. None detected Rust source APIs, and most CycloneDX documents failed schema checks because algorithm OIDs were missing. pqcscope aims to close that gap.
 
@@ -27,6 +27,8 @@ git clone https://github.com/radumarias/pqcscope.git
 cd pqcscope
 go build -o pqcscope ./cmd/pqcscope
 ```
+
+The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without one, or with `CGO_ENABLED=0`, the binary still builds: Java uses the pure-Go lexer, and Rust and Go fall back to the YAML substring rules.
 
 ## Usage
 
@@ -57,9 +59,17 @@ pqcscope version
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
 
+### Tree-sitter layer (Rust, Go, Java)
+
+`pqcscope scan --lang rust|go|java <path>` (and the default scan) parses those languages with the official tree-sitter grammars. Findings use the same verdict, category, severity and OID scheme as the Java catalog, including the ECDSA P-256 escalation and the X25519 hybrid recommendation. `go.mod` (`go` below 1.24, `godebug tlsmlkem=0`) and `Cargo.toml` (quantum-vulnerable crates, rustls with only the ring provider) are checked as well.
+
+This layer needs cgo and a C compiler. Builds with `CGO_ENABLED=0`, or without a C compiler, compile a stub instead: Java keeps the pure-Go lexer described below, and Rust and Go fall back to the built-in YAML substring rules.
+
 ### Java detector
 
-`pqcscope scan --lang java <path>` runs a rule-based Java detector (a pure-Go, comment- and string-aware lexer; no cgo, no LLM) in addition to the YAML rules. It reads `MessageDigest`, `Cipher`, `Signature`, `KeyAgreement`, `KEM`, `KeyFactory`, `KeyPairGenerator`, `KeyGenerator`, `Mac` and `SecretKeyFactory` `getInstance(...)` calls (assigned or not, multi-line, algorithm names held in same-file constants), key sizes from `initialize`/`init`, named curves (`ECGenParameterSpec`, `NamedParameterSpec`, TLS named groups), JWT algorithm constants, and hardcoded PEM/DER/`BigInteger` key material. Key material is masked in reports.
+`pqcscope scan --lang java <path>` runs the tree-sitter Java detector when cgo is available, and always the rule-based lexer (a pure-Go, comment- and string-aware lexer; no LLM) as a fallback. The two are merged and deduped by line and rule, so getInstance calls are not reported twice. The lexer also covers hardcoded keys, JWT constants and digest helpers.
+
+It reads `MessageDigest`, `Cipher`, `Signature`, `KeyAgreement`, `KEM`, `KeyFactory`, `KeyPairGenerator`, `KeyGenerator`, `Mac` and `SecretKeyFactory` `getInstance(...)` calls (assigned or not, multi-line, algorithm names held in same-file constants), key sizes from `initialize`/`init`, named curves (`ECGenParameterSpec`, `NamedParameterSpec`, TLS named groups), JWT algorithm constants, and hardcoded PEM/DER/`BigInteger` key material. Key material is masked in reports.
 
 Every finding has an algorithm, API, OID, a **verdict**, and a **category** that explains it:
 
@@ -138,7 +148,7 @@ The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 
 - The project is licensed under Apache-2.0. By contributing, you license your work under the same terms. A CLA is not required for this pre-alpha.
 - Detection must stay rule-based. Do not add an LLM to the scan path.
-- Built-in rules live in `internal/rules/builtin/` as YAML. Prefer a tree-sitter query (the `query` field) once the engine lands; the current skeleton matches the `pattern` substring only. New rules need a golden fixture under `testdata/fixtures/` and a passing unit test.
+- Built-in rules live in `internal/rules/builtin/` as YAML. Rust, Go and Java source is scanned by the tree-sitter layer in `internal/scan/treesitter/` (needs cgo); Java also keeps the lexer fallback. The YAML `pattern` field is the fallback when the tree-sitter layer is not compiled in. New rules need a golden fixture under `testdata/fixtures/` and a passing unit test.
 - Prefer a missed call over a noisy match. Accuracy beats coverage.
 - Run `gofmt`, `go vet ./...`, and `go test ./...` before opening a pull request.
 - Do not invent library version gates or remediation APIs that have not been checked against current vendor documentation. Record unknown rather than guessing.

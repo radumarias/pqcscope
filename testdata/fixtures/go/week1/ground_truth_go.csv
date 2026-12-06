@@ -1,0 +1,11 @@
+path,line,kind,name
+week1/go.mod,3,EXPECT,toolchain_pin
+week1/fixtures.go,20,EXPECT,rsa_keygen
+week1/fixtures.go,25,EXPECT,ecdsa_sign
+week1/fixtures.go,30,EXPECT,ecdh
+week1/fixtures.go,34,EXPECT,weak_hash
+week1/fixtures.go,38,EXPECT,jwt_rs256
+week1/fixtures.go,43,EXPECT,tls_classical_groups
+week1/fixtures.go,47,NEG,sha256
+week1/fixtures.go,48,NEG,hmac
+week1/fixtures.go,51,NEG,aes_gcm
