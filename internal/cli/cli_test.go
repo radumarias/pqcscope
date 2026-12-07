@@ -73,6 +73,38 @@ func TestScanTextAndFailOn(t *testing.T) {
 	}
 }
 
+// "none" switches the gate off: the scan still reports its findings and exits
+// 0. The workflow in AGENTS.md uses it for the CBOM step. An explicit empty
+// value and the flag's default behave the same way.
+func TestScanFailOnNoneNeverTrips(t *testing.T) {
+	t.Parallel()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	fixtures := filepath.Join(filepath.Dir(file), "..", "..", "testdata", "fixtures", "go")
+
+	for _, args := range [][]string{
+		{"--fail-on", "none"},
+		{"--fail-on", "NONE"},
+		{"--fail-on", ""},
+		{},
+	} {
+		cmd := NewRoot()
+		buf := new(bytes.Buffer)
+		cmd.SetOut(buf)
+		cmd.SetErr(buf)
+		cmd.SetArgs(append([]string{"scan", fixtures, "--format", "text"}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Errorf("scan %v: %v, want exit 0", args, err)
+		}
+		// The config detector reports these with and without cgo.
+		if !strings.Contains(buf.String(), "[HIGH]") {
+			t.Errorf("scan %v: the report should still list a high finding", args)
+		}
+	}
+}
+
 func TestScanUnknownFormat(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

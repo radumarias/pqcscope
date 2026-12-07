@@ -75,7 +75,7 @@ func newScanCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&format, "format", "text", "Output format: cbom, sarif, or text")
 	cmd.Flags().StringVar(&output, "output", "", "Write the report to this file (default: stdout)")
-	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit 2 if findings are at or above this severity (low, medium, high)")
+	cmd.Flags().StringVar(&failOn, "fail-on", "none", "Exit 2 if findings are at or above this severity (low, medium, high); none never exits 2")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
 	return cmd

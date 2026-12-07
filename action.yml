@@ -10,11 +10,13 @@ branding:
   color: purple
 inputs:
   path:
-    description: Path to scan
+    description: Path to scan, relative to the workspace. An empty value means "."
     required: false
     default: "."
   fail-on:
-    description: Fail the job (exit 2) on findings at or above this severity (low, medium, or high)
+    description: >-
+      Fail the step (exit 2) on findings at or above this severity: low, medium, or high.
+      "none" never fails on findings. An empty value means "high"
     required: false
     default: "high"
   format:
@@ -64,9 +66,13 @@ runs:
         PQCSCOPE_OUTPUT: ${{ inputs.output }}
         PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
       run: |
-        args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "$PQCSCOPE_FAIL_ON")
+        # A caller that fills an input from an empty expression, such as a
+        # workflow_dispatch input on a push event, sends an empty value and does
+        # not get the default declared above. Without the fallbacks here, an
+        # empty fail-on would switch the gate off; "none" is the value for that.
+        args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "${PQCSCOPE_FAIL_ON:-high}")
         if [ -n "$PQCSCOPE_RULES_DIR" ]; then
           args+=(--rules-dir "$PQCSCOPE_RULES_DIR")
         fi
         # "--" ends the flags, so a path that starts with "-" stays a path.
-        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "$PQCSCOPE_PATH"
+        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "${PQCSCOPE_PATH:-.}"
