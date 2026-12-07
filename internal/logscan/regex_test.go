@@ -88,10 +88,10 @@ func TestPatterns(t *testing.T) {
 		}, 5},
 		{"go-tls.log", []want{{RuleGoTLSErr, "SHA1-RSA", 2}}, 1},
 		{"app-json.log", []want{
-			{RuleField, "ECDHE", 1}, {RuleField, "P-256", 1}, {RuleField, "RSA key transport", 3},
+			{RuleField, "ECDHE", 1}, {RuleField, "P-256", 1}, {RuleField, "RSA key transport", 3}, {RuleField, "X25519", 3},
 			{RuleField, "ecdsa_secp256r1_sha256", 4}, {RuleField, "ssh-rsa (RSA/SHA-1)", 5},
 			{RuleField, "DH (diffie-hellman-group14-sha1)", 5}, {RuleDeprecation, "TripleDES", 6},
-		}, 13},
+		}, 14},
 	}
 	for _, tc := range cases {
 		t.Run(tc.file, func(t *testing.T) {
