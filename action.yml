@@ -45,10 +45,13 @@ runs:
     - name: Build pqcscope
       shell: bash
       env:
+        ACTION_PATH: ${{ github.action_path }}
         CGO_ENABLED: "1"
       run: |
         mkdir -p "$RUNNER_TEMP/pqcscope-bin"
-        go build -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" "${{ github.action_path }}/cmd/pqcscope"
+        # -C builds inside the Action's own module. The working directory is the
+        # caller's workspace, and Go would look for go.mod there.
+        go build -C "$ACTION_PATH" -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" ./cmd/pqcscope
 
     - name: Run pqcscope
       shell: bash
