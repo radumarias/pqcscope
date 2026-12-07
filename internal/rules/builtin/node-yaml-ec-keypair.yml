@@ -1,0 +1,22 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-yaml-ec-keypair
+language: node
+library: node:crypto
+primitive: signature
+quantum: vulnerable
+severity: medium
+priority: signatures
+oid: 1.2.840.10045.2.1
+title: EC key generation with node:crypto
+description: >
+  crypto.generateKeyPairSync with "ec" produces an elliptic-curve key (ECDSA/ECDH) that is quantum-vulnerable.
+  Substring fallback for builds without cgo; with cgo the tree-sitter
+  Node detector reports this under its own rule IDs.
+pattern: "generateKeyPairSync('ec'"
+citations:
+  - ir8547-deprecated-after-2030
+  - eu-high-risk-2030
+  - dnsc-inventory
+remediation: node-ec-migrate-mldsa-mlkem

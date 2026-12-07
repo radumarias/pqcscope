@@ -1,0 +1,18 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-yaml-aes128-cipher
+language: node
+library: node:crypto
+primitive: block-cipher
+quantum: weakened
+severity: medium
+priority: classical
+oid: 2.16.840.1.101.3.4.1
+title: AES-128 cipher with node:crypto
+description: >
+  crypto.createCipheriv with an aes-128 cipher keeps only about 64-bit security against Grover's algorithm.
+  Substring fallback for builds without cgo; with cgo the tree-sitter
+  Node detector reports this under its own rule IDs.
+pattern: "createCipheriv('aes-128-"
+remediation: node-aes-use-256

@@ -113,8 +113,14 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return nil, err
 	}
 	var locks []lockFile
-	var pyDeps []string
+	var pyDeps, nodeDeps []string
 	if !info.IsDir() {
+		if nodeDepFormat(root) != "" {
+			if !opts.wants("node") {
+				return nil, nil
+			}
+			return nodeDepFindings(filepath.Dir(root), []string{root})
+		}
 		if pyDepFormat(root) != "" {
 			if !opts.wants("python") {
 				return nil, nil
@@ -173,6 +179,12 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 			}
 			return nil
 		}
+		if nodeDepFormat(path) != "" {
+			if opts.wants("node") {
+				nodeDeps = append(nodeDeps, path)
+			}
+			return nil
+		}
 		hits, err := scanFile(path, root, loaded, opts)
 		if err != nil {
 			return err
@@ -190,6 +202,13 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 			return out, err
 		}
 		out = append(out, py...)
+	}
+	if len(nodeDeps) > 0 {
+		nd, err := nodeDepFindings(root, nodeDeps)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, nd...)
 	}
 	return out, nil
 }
@@ -227,13 +246,15 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if !runLang {
 		return out, nil
 	}
-	// Language detectors. Rust, Go, Java and Python go through the tree-sitter
+	// Language detectors. Rust, Go, Java, Python and Node go through the tree-sitter
 	// layer (internal/scan/treesitter); Java keeps the lexer + regex detector
 	// as a fallback and the two are merged by mergeJava. Python keeps the YAML
 	// substring rules as its fallback: with cgo the tree-sitter detector
 	// supersedes python-rsa-generate-private-key (same rule ID) and any other
 	// YAML hit on a line it already reported is dropped below; without cgo the
-	// YAML rules run alone. go.mod and Cargo.toml are read by line-based
+	// YAML rules run alone. Node (TypeScript/JavaScript) works the same way
+	// as Python, with the YAML rules matched over the jslex.go views.
+	// go.mod and Cargo.toml are read by line-based
 	// manifest checks.
 	var lf []finding.Finding
 	switch lang {
@@ -247,6 +268,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		}
 	case "python":
 		lf = treesitter.AnalyzePythonProject(rel, body, opts.pyIndex)
+	case "node":
+		lf = treesitter.AnalyzeNode(rel, body)
 	case "rust":
 		if filepath.Base(path) == "Cargo.toml" {
 			lf = treesitter.AnalyzeCargo(rel, body)
@@ -273,8 +296,14 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	// docstrings never match, and a pattern without a quote character never
 	// matches inside a string literal. Snippets come from the original lines.
 	codeLines, textLines := lines, lines
-	if lang == "python" {
+	// Node lines use the same two views from jslex.go.
+	switch lang {
+	case "python":
 		code, text := pyMask(body)
+		codeLines = strings.Split(string(code), "\n")
+		textLines = strings.Split(string(text), "\n")
+	case "node":
+		code, text := jsMask(body)
 		codeLines = strings.Split(string(code), "\n")
 		textLines = strings.Split(string(text), "\n")
 	}
@@ -347,12 +376,23 @@ func languageFor(path string) string {
 }
 
 // supersededRules are built-in substring rules that the tree-sitter layer
-// replaces (it emits the same rule IDs without matching comments or strings).
-// They still run in CGO_ENABLED=0 builds, where the tree-sitter layer is absent.
+// replaces (it emits the same rule IDs, or for the node-yaml-* fallbacks the
+// detector's own node-* rule IDs, without matching comments, strings or
+// look-alike local names). They still run in CGO_ENABLED=0 builds, where the
+// tree-sitter layer is absent.
 var supersededRules = map[string]bool{
 	"go-rsa-generate-key":             true,
 	"rust-rsa-private-key-new":        true,
 	"python-rsa-generate-private-key": true,
+	"node-rsa-generate-keypair":       true,
+	"node-jwt-rs256":                  true,
+	"node-yaml-rsa-keypair-async":     true,
+	"node-yaml-ec-keypair":            true,
+	"node-yaml-createecdh":            true,
+	"node-yaml-md5":                   true,
+	"node-yaml-sha1":                  true,
+	"node-yaml-aes128-cipher":         true,
+	"node-yaml-des-cipher":            true,
 }
 
 func isManifest(path string) bool {
