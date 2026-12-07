@@ -1,6 +1,6 @@
 # pqcscope
 
-pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the scan path.
+pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulnerable cryptography in a repository and prints a prioritized migration plan. It is a single Go binary and an official GitHub Action. Detection is rule-based static analysis with no LLM in the default scan path. Optional, experimental model-backed features (on branch `feat/log-parsing`) are strictly opt-in.
 
 > [!TIP]
 > ### 🤖 For AI agents: add pqcscope to any repo with one prompt
@@ -132,6 +132,27 @@ The verdict, category and API are carried into the text report, SARIF result pro
 
 Lists that contain a hybrid group, `DEFAULT`, and commented-out lines are not flagged. The config detector reads configuration file types (`*.conf`, `*.cnf`, `*.cfg`, `*.properties`, `*.sh`, `*.yml`, `sshd_config*`, `Dockerfile*`, ...) plus Go and Java sources for the settings above, and is selected by `--lang config`, not by the file's own language. Its findings carry the language `config`.
 
+### Log scanning (opt-in, branch `feat/log-parsing`)
+
+`pqcscope logs <file|-> [file...]` (or `pqcscope scan <path> --logs <file>`) streams application and server logs line by line and reports the cryptography they show was negotiated or rejected. It reads stdin with `-` and detects gzip automatically. Findings go into the same text, SARIF and CycloneDX 1.7 CBOM outputs. The default `--classifier regex` is deterministic and covers:
+
+- nginx, Apache and HAProxy TLS protocol and cipher fields
+- OpenSSH sshd kex, host key, cipher, MAC and accepted user key lines
+- Java JSSE handshake debug
+- OpenSSL errors and `s_client` output
+- Go x509 insecure-algorithm errors
+- python `CryptographyDeprecationWarning`
+- JSON and logfmt fields (`ssl_cipher`, `tls.cipher`, `tls.curve`, `ClientSSLCipher`, ...)
+
+Hybrid groups such as `X25519MLKEM768` are never flagged.
+
+```sh
+pqcscope logs /var/log/nginx/access.log /var/log/auth.log.1.gz --format sarif --validate
+journalctl -u myapp -o cat | pqcscope logs - --fail-on high
+```
+
+**Experimental, off by default:** `--classifier clairic` (model-extracted spans from unstructured lines, verified and classified by pqcscope's own tables, tagged `source=clairic`, excluded from `--fail-on`) and `--advisor clairic|openai` (an advisory annotation on low-confidence findings that never changes results or the exit code). Both send text to a model provider configured only through environment variables (`CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`, or `PQCSCOPE_LLM_BASE_URL`/`PQCSCOPE_LLM_MODEL` for a local OpenAI-compatible server). See [AGENTS.md, section 7](AGENTS.md#7-design-note-log-parsing-and-optional-model-backends-branch-featlog-parsing-dec-7-2026) for the design, the interfaces and how to add a classifier.
+
 ## Output
 
 One scan can emit:
@@ -139,6 +160,8 @@ One scan can emit:
 - a **CycloneDX 1.7** cryptographic bill of materials (CBOM) in which every algorithm component carries an OID
 - **SARIF 2.1.0** for GitHub code scanning annotations
 - a **human-readable** report with a prioritized fix list
+
+`--validate` checks CBOM and SARIF output against the official CycloneDX 1.7 and SARIF 2.1.0 JSON schemas, which are embedded in the binary.
 
 Key exchange / harvest-now-decrypt-later (HNDL) findings are ranked above signatures. Citations map to NIST IR 8547 (deprecated after 2030, disallowed after 2035), the EU PQC roadmap (start by the end of 2026, high-risk use cases by the end of 2030), and the DNSC civil-infrastructure guide (inventory by the end of 2026, high-risk by 2030, complete by 2035). Those citations are informational. NIS2 and DORA do not name a dated PQC deadline in operative text, and this tool will not claim that they do.
 
@@ -163,7 +186,7 @@ The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 ## Contributing
 
 - The project is licensed under Apache-2.0. By contributing, you license your work under the same terms. A CLA is not required for this pre-alpha.
-- Detection must stay rule-based. Do not add an LLM to the scan path.
+- Detection must stay rule-based. Do not add an LLM to the default scan path. Model-backed options must stay experimental and opt-in, go through `model.Backend`, and never change deterministic findings or the exit code (see AGENTS.md section 7).
 - Built-in rules live in `internal/rules/builtin/` as YAML. Rust, Go, Java and Python source is scanned by the tree-sitter layer in `internal/scan/treesitter/` (needs cgo); Java also keeps the lexer fallback. The YAML `pattern` field is the fallback when the tree-sitter layer is not compiled in. New rules need a golden fixture under `testdata/fixtures/` and a passing unit test.
 - Prefer a missed call over a noisy match. Accuracy beats coverage.
 - Run `gofmt`, `go vet ./...`, and `go test ./...` before opening a pull request.

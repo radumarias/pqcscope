@@ -228,3 +228,99 @@ Prefer a hybrid (classical + PQC) during the transition, then a PQC-only suite w
 Copyright 2026 Radu Marias. pqcscope is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. The GitHub Action is under the same license.
 
 See [docs/using-agents-md.md](docs/using-agents-md.md) for how to point a coding agent at this file.
+
+## 7. Design note: log parsing and optional model backends (branch `feat/log-parsing`, Dec 7, 2026)
+
+Status: in progress on branch [`feat/log-parsing`](https://github.com/radumarias/pqcscope/tree/feat/log-parsing), not on `main`. Log scanning is **opt-in**: `pqcscope scan <path>` behaves exactly as before unless `--logs` is given. pqcscope stays rule-based with **no LLM in the default path**; every model-backed option below is **experimental, off by default, and strictly opt-in**.
+
+### Detection-layer boundary
+
+- PQC detection uses deterministic regex + state machines. The core detectors (tree-sitter, Java lexer, config) handle source and config; the pure-Go log matcher handles log lines.
+- Pure-Go log matcher: on this branch it has the per-line cap (`--max-line-bytes`, default 1 MiB) and RE2 regexes plus a JSSE state machine. Planned additions: hex/base64 fragment extraction (decode a token and match it again), Aho-Corasick keyword prefiltering, and Levenshtein distance ≤ 2 matching for mangled algorithm names.
+- Classification is always done by pqcscope's own tables (`internal/logscan/algos.go`, which reuse the Java catalog's OIDs and verdicts). A backend or a model only finds tokens. It never decides whether an algorithm is weak or what its OID is.
+- **Considered, not adopted: OWASP Coraza** (Go WAF engine, SecLang rules, Apache-2.0). Its rule format is built for attack signatures such as exploits and injection patterns. It is not built for crypto-risk logic such as algorithm weakness, key size or curve verdicts. There is no Coraza code or dependency in pqcscope. Reopen only if a future use case is neither log parsing nor crypto detection.
+
+### Pipeline
+
+```
+input (file | dir entry | - | .gz)  ->  logscan.Open  ->  logscan.Lines (bufio, bounded line, ctx-cancellable)
+  -> Classifier.Classify(line) ... Classifier.Flush()  ->  Aggregator (dedup by file+rule+algorithm, counts)
+  -> []finding.Finding (Confidence set)  ->  --fail-on decided here, on deterministic findings only
+  -> optional Advisor pass (annotations only)  ->  text | SARIF 2.1.0 | CycloneDX 1.7 CBOM  ->  --validate (vendored schemas)
+```
+
+### Classifier interface (`internal/logscan`)
+
+```go
+type Line struct{ Source string; Number int; Text string }
+
+type Classifier interface {
+    Name() string
+    Classify(ctx context.Context, line Line) ([]finding.Finding, error)
+    Flush(ctx context.Context) ([]finding.Finding, error) // end of stream: batching/stateful backends emit the rest
+}
+
+type Backend struct{ Name, Description string; Experimental bool; Factory func(Options) (Classifier, error) }
+func Register(b Backend)                              // in init()
+func New(name string, opts Options) (Classifier, error) // selected by --classifier
+```
+
+One classifier instance handles one stream on one goroutine, so it may keep state between lines.
+
+Backends on this branch:
+
+| `--classifier` | Status | What it does |
+| --- | --- | --- |
+| `regex` (default) | implemented | nginx/Apache/HAProxy TLS protocol+cipher, OpenSSH sshd (`kex: algorithm`, `host key algorithm`, cipher/MAC, `Accepted publickey ... ssh2: RSA`, rejected `Their offer:` lists at severity low), Java JSSE handshake debug (state machine: ServerHello / ServerKeyExchange only, never the ClientHello offer list), OpenSSL errors (`dh key too small`, `ca md too weak`, `ee key too small`) and `s_client` output, Go `x509: ... insecure algorithm`, python `CryptographyDeprecationWarning`, JSON/logfmt fields (`ssl_cipher`, `ssl_curve`, OTel `tls.cipher` / `tls.curve`, Cloudflare `ClientSSLCipher` / `ClientTLSKeyExchangeGroup`, `sigalg`, `kex`, `hostkey`). Hybrid groups (`X25519MLKEM768`, `mlkem768x25519-sha256`, `sntrup761x25519-sha512`) are never flagged. |
+| `clairic` | implemented, **experimental, opt-in** | Runs `regex` first. Then it sends batches of only the unstructured lines that look crypto-related to a `model.Backend`. Each returned span is verified verbatim against the line, and the token is classified by the same tables. Each finding passes `schema.ValidateFindings` and is tagged `source=clairic`. These findings are excluded from `--fail-on` unless you pass `--fail-on-include-model`. *Open question: the latest plan direction keeps models advisory-only, so this backend may be reduced to the Advisor path.* |
+
+### Ambiguous-pass Advisor (`internal/advisor`): experimental, off by default
+
+Each finding gets a deterministic `Confidence` (`finding.ScoreConfidence`). Values: 0.9 for a literal match, 0.7 when the name is in a string literal, 0.55 when it is resolved through a variable or helper, 0.5 for a plain substring rule, and 0.4 for a classical name inside a hybrid group, e.g. X25519 in `X25519MLKEM768`. With `--advisor clairic|openai`, only findings below `--advisor-threshold` (default 0.6) go to the advisor. The advisor runs after the deterministic results and the `--fail-on` outcome are final, under `--advisor-timeout` (default 30s).
+
+```go
+type Span struct{ File string; StartLine, StartColumn, EndLine, EndColumn, StartByte, EndByte int }
+type Request struct{ Fingerprint, RuleID string; Span Span; Confidence float64; Snippet, Algorithm, Category, Message string }
+type Advice struct{ Verdict string /* likely-real | likely-false-positive | unsure */; Confidence float64; Rationale string; Evidence []finding.Evidence /* byte spans in Snippet */ }
+
+type Advisor interface {
+    ID() string            // model id, e.g. @cf/cloudflare/clairic
+    PromptVersion() string // bump when the prompt changes
+    Advise(ctx context.Context, req Request) (Advice, error)
+}
+```
+
+- Output is an annotation only: the SARIF result property `pqcscope.advisory`, CBOM properties `pqcscope:advisory:*`, and an `advisory` line in text output. It never adds, removes or changes a finding, severity, fingerprint, CBOM component, exit code or `--fail-on` result.
+- Evidence spans are checked against the snippet. A verdict outside the three allowed values, or a span that is not verbatim, is dropped with a warning. Each annotation then passes the same CycloneDX/SARIF schema gate.
+- Advisories are cached by model id + prompt version + `finding.Fingerprint` (`--advisor-cache file.json`). Swapping models changes only the annotation namespace, never the result set.
+- The core imports neither a provider nor `model` internals. `advisor.ModelAdvisor` adapts any `model.Backend`. A future local-model adapter is just another `model.Backend` (`--model-backend openai` already speaks the OpenAI-compatible chat API).
+
+### Clairic implementation (`internal/model`)
+
+`model.Clairic` POSTs `{"model":"clairic","state":...,"fields":{...}}` to `https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai/run/@cf/cloudflare/clairic` with `Authorization: Bearer $CLOUDFLARE_API_TOKEN`. Credentials come from the environment only and never appear in errors or output. Clairic is a preview model under AS-IS terms; the API reports its model as `clairic-27b`. Text answers carry character spans into `state`, which `model.VerifySpan` checks before any value is used.
+
+**Tradeoffs**
+
+- *Cost:* $0.10 per million input tokens, with no output-token charge. The full `state` is billed again on every pass, and each `text` field gets its own pass. Batching (`--batch-size`) and the regex-first prefilter limit what is sent. `--model-budget-tokens` stops model calls once a budget is reached; deterministic results are unaffected.
+- *Data leaving the box:* log lines (for `--classifier clairic`) and finding snippets (for `--advisor`) are sent to Cloudflare. The model page states zero data retention, but the data is still processed outside your machine. This is why both options are opt-in and print an `EXPERIMENTAL ... sent to` warning. A local OpenAI-compatible server (`--model-backend openai`, `PQCSCOPE_LLM_BASE_URL`, `PQCSCOPE_LLM_MODEL`) keeps the data on the machine.
+- *Non-determinism:* model output can vary between runs and model versions. It is therefore never in the default CI gate, every annotation records model + prompt version, and annotations are cacheable.
+
+### Schema validation (shared by all detectors)
+
+`internal/report/schema` embeds the upstream CycloneDX 1.7 (`bom-1.7`, `spdx`, `jsf-0.82`, `cryptography-defs`) and SARIF 2.1.0 JSON schemas; their origins and licenses are listed in `schemas/README.md`. `scan --validate` and `logs --validate` check the rendered report. `schema.ValidateFindings` is the gate for model-derived findings and advisories: it checks finding invariants (dotted OID, severity, line, confidence) and validates both rendered documents.
+
+### How to add a new log classifier
+
+1. Create `internal/logscan/<name>.go` with a type that implements `Classifier`. Keep per-stream state on the struct, and emit anything still buffered from `Flush`.
+2. Find tokens only. Turn each token into findings with `Classify(kind, token)` and `Build(line, ruleID, api, class)`. Never hard-code verdicts, severities or OIDs in a backend. If a token kind is new, add it to `algos.go`, with tests.
+3. Register the backend in `init()` with `Register(Backend{Name: "<name>", Description: "...", Factory: ...})`. Set `Experimental: true` if it uses the network or a model. `--classifier <name>` then works without any pipeline or CLI change.
+4. Add fixtures under `testdata/fixtures/logs/` and tests next to `regex_test.go`: per-pattern expectations, false-positive lines, and `schema.ValidateFindings` on the output. Network tests must use `httptest`.
+5. Run `gofmt`, `go vet ./...`, and `go test ./...` with and without `CGO_ENABLED=0`.
+
+To add a model provider, implement `model.Backend` (`ID`, `Extract`) and add a name to `model.FromName`. The Classifier, Advisor and report code stay unchanged.
+
+### Plan context (docs only; nothing here is built yet)
+
+- **Library-first (Dec 7, 2026, replaces the earlier "core file parser is the baseline" wording):** the core becomes a Go library under public `pkg/...` packages. It contains the classifier and advisor interfaces, the detectors, the finding model and the CBOM/SARIF writers. Each input source becomes an adapter module: `adapters/files` (today's file handling), `adapters/otelreceiver` (built into a custom OpenTelemetry Collector via OCB), and an nginx adapter hosted in pqcscope-infra. `go install github.com/radumarias/pqcscope/cmd/pqcscope@<tag>` keeps working and bundles the files and nginx adapters. Nested modules get per-module tags. Local development uses `go.work`, never `replace`.
+- **Planned extraction to pqcscope-common:** once stable, the interfaces, line reader, normalized record, finding model with confidence, algorithm/OID tables, writers with schema validation, and backends move to `pqcscope-common`. pqcscope keeps application/runtime logs, the code-finding advisor and `scan --logs`. pqcscope-infra takes server/edge logs and the observability plugins.
+- **Observability plugin track (home: pqcscope-infra):** input adapters for log streams that are already aggregated. OpenTelemetry Collector comes first (log record attributes `tls.cipher`, `tls.curve`, `tls.protocol.version`), then Elasticsearch/OpenSearch, Grafana Loki, and Cloudflare Logpush (`ClientSSLCipher`, `ClientSSLProtocol`, `ClientTLSKeyExchangeGroup`). Adapters only produce normalized records and never classify. The same privacy rules apply as above.
