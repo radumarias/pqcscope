@@ -20,7 +20,7 @@ on:
         type: choice
         options: [low, medium, high]
       upload-sarif:
-        description: Upload SARIF to GitHub code scanning
+        description: Upload SARIF to GitHub code scanning (replaces the earlier pqcscope results for this branch)
         required: false
         default: true
         type: boolean
@@ -32,15 +32,24 @@ jobs:
   scan:
     name: pqcscope (${{ inputs.path }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write
     steps:
+      # No later step needs git credentials.
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Later steps take a report file as proof that this run's scan wrote it,
+      # so delete any tracked copy, even after a checkout that failed part-way.
+      - name: Remove checked-in reports
+        if: ${{ !cancelled() }}
+        run: rm -rf pqcscope.sarif pqcscope.cdx.json
 
       - name: Scan (SARIF)
-        id: sarif
         uses: ./
         with:
           path: ${{ inputs.path }}
@@ -48,24 +57,28 @@ jobs:
           output: pqcscope.sarif
           fail-on: ${{ inputs.fail-on }}
 
+      # Skipped when the SARIF scan wrote no report: this scan would repeat the
+      # build or path failure, or inventory a checkout that failed.
       - name: Scan (CycloneDX CBOM)
-        if: always()
+        if: ${{ !cancelled() && hashFiles('pqcscope.sarif') != '' }}
         uses: ./
         with:
           path: ${{ inputs.path }}
           format: cbom
           output: pqcscope.cdx.json
-          fail-on: ${{ inputs.fail-on }}
+          # Inventory only: the SARIF step is the gate, and "none" never fails
+          # on findings.
+          fail-on: none
 
       - name: Upload SARIF to code scanning
-        if: always() && inputs.upload-sarif && hashFiles('pqcscope.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        if: ${{ !cancelled() && inputs.upload-sarif && hashFiles('pqcscope.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: pqcscope.sarif
           category: pqcscope
 
       - name: Upload reports as artifacts
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: pqcscope-reports
