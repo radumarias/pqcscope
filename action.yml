@@ -17,6 +17,10 @@ inputs:
     description: Fail the job (exit 2) on findings at or above this severity (low, medium, or high)
     required: false
     default: "high"
+  fail-on-include-nonproduct:
+    description: Let findings in test, vendor and docs paths trip fail-on too (true or false). Default false, so only product paths do
+    required: false
+    default: "false"
   format:
     description: Output format (cbom, sarif, or text)
     required: false
@@ -56,6 +60,9 @@ runs:
         extra=()
         if [ -n "${{ inputs.rules-dir }}" ]; then
           extra+=(--rules-dir "${{ inputs.rules-dir }}")
+        fi
+        if [ "${{ inputs.fail-on-include-nonproduct }}" = "true" ]; then
+          extra+=(--fail-on-include-nonproduct)
         fi
         "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${{ inputs.path }}" \
           --format "${{ inputs.format }}" \

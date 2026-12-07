@@ -60,6 +60,12 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				"oid":       f.OID,
 			}
 		}
+		if f.PathClass != "" {
+			if props == nil {
+				props = map[string]any{}
+			}
+			props["pathClass"] = f.PathClass
+		}
 		results = append(results, sarifResult{
 			Properties: props,
 			RuleID:     f.RuleID,

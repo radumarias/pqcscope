@@ -1,0 +1,11 @@
+docs/example.go docs
+examples/demo.go docs
+main.go product
+main_test.go test
+src/main/java/RsaKeygen.java product
+src/test/java/RsaKeygenTest.java test
+tests/helper.go test
+third_party/lib/lib.go vendor
+web/app.js product
+web/app.spec.ts test
+web/app.test.ts test

@@ -30,12 +30,31 @@ type Finding struct {
 	API       string // e.g. MessageDigest.getInstance
 	Verdict   string // broken, weak, or acceptable (quantum-risk verdict)
 	Category  string // quantum-vulnerable, classical-broken, classical-weak, hardcoded-key, acceptable
+
+	// PathClass is the class of File: product, test, vendor or docs (see
+	// internal/pathclass). Empty is treated as product.
+	PathClass string
+}
+
+// IsProduct reports whether the finding is in a product path. An unset
+// PathClass counts as product.
+func (f Finding) IsProduct() bool {
+	return f.PathClass == "" || f.PathClass == "product"
 }
 
 // MaxSeverity returns the highest severity among findings, or Info if there are none.
 func MaxSeverity(findings []Finding) severity.Level {
+	return MaxSeverityWhere(findings, nil)
+}
+
+// MaxSeverityWhere is MaxSeverity over the findings for which keep returns
+// true. A nil keep keeps every finding.
+func MaxSeverityWhere(findings []Finding, keep func(Finding) bool) severity.Level {
 	max := severity.Info
 	for _, f := range findings {
+		if keep != nil && !keep(f) {
+			continue
+		}
 		lvl, err := severity.Parse(f.Severity)
 		if err != nil {
 			continue

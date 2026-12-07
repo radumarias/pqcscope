@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/radumarias/pqcscope/internal/finding"
+	"github.com/radumarias/pqcscope/internal/pathclass"
 	"github.com/radumarias/pqcscope/internal/report/cbom"
 	"github.com/radumarias/pqcscope/internal/report/sarif"
 	"github.com/radumarias/pqcscope/internal/report/text"
@@ -30,6 +31,9 @@ func newScanCmd() *cobra.Command {
 		failOn   string
 		rulesDir string
 		langs    []string
+
+		failOnIncludeNonProduct bool
+		pathClasses             []string
 	)
 	cmd := &cobra.Command{
 		Use:   "scan <path>",
@@ -52,6 +56,16 @@ func newScanCmd() *cobra.Command {
 				return err
 			}
 
+			var overrides []pathclass.Override
+			for _, pc := range pathClasses {
+				o, err := pathclass.ParseOverride(pc)
+				if err != nil {
+					return fmt.Errorf("--path-class: %w", err)
+				}
+				overrides = append(overrides, o)
+			}
+			pathclass.Classifier{Overrides: overrides}.Tag(result)
+
 			body, err := render(format, args[0], result)
 			if err != nil {
 				return err
@@ -67,7 +81,13 @@ func newScanCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--fail-on: %w", err)
 			}
-			if finding.MaxSeverity(result) >= threshold && threshold > severity.Info {
+			// By default only product-path findings trip the gate; test, vendor
+			// and docs findings are still reported and tagged.
+			var keep func(finding.Finding) bool
+			if !failOnIncludeNonProduct {
+				keep = finding.Finding.IsProduct
+			}
+			if finding.MaxSeverityWhere(result, keep) >= threshold && threshold > severity.Info {
 				return &ExitError{Code: 2, Message: fmt.Sprintf("findings at or above %s", strings.ToLower(failOn))}
 			}
 			return nil
@@ -76,6 +96,8 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringVar(&format, "format", "text", "Output format: cbom, sarif, or text")
 	cmd.Flags().StringVar(&output, "output", "", "Write the report to this file (default: stdout)")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit 2 if findings are at or above this severity (low, medium, high)")
+	cmd.Flags().BoolVar(&failOnIncludeNonProduct, "fail-on-include-nonproduct", false, "Also let findings in test, vendor and docs paths trip --fail-on (default: only product paths do)")
+	cmd.Flags().StringArrayVar(&pathClasses, "path-class", nil, "Override the path class: glob=class, class is product, test, vendor or docs (repeatable; first match wins), e.g. 'integration/**=test'")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
 	return cmd

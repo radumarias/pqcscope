@@ -78,8 +78,38 @@ pqcscope version
 | `--format` | `cbom`, `sarif`, or `text` (default `text`) |
 | `--output` | Write the report to this file instead of stdout |
 | `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high` |
+| `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
+| `--path-class` | Override the path class: `glob=class`, class is `product`, `test`, `vendor` or `docs`; repeatable. See [Path classes](#path-classes-product-test-vendor-docs) |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
+
+### Path classes: product, test, vendor, docs
+
+Every finding is tagged with the class of its file path: `product`, `test`, `vendor` or `docs`. Tagged findings are still reported in every format. By default only `product` findings can trip `--fail-on`, so a test key or a vendored library does not break the build. Pass `--fail-on-include-nonproduct` to gate on all classes.
+
+The class comes from the path relative to the scanned path (so the checkout location never matters, and scanning `tests/` directly treats its contents as `product`; scan the repository root, or use `--path-class`). Matching is case-insensitive. When several classes apply the first of vendor, test, docs wins; everything else is `product`.
+
+| Class | Directory names (any depth) | File names |
+| --- | --- | --- |
+| `vendor` | `vendor`, `node_modules`, `third_party`, `third-party`, `thirdparty`, `bower_components` | |
+| `test` | `test`, `tests`, `__tests__`, `__mocks__`, `spec`, `specs`, `testdata`, `fixtures`, `__fixtures__`, `e2e` (so `src/test/java` is covered) | `*_test.go`, `*_test.py`, `test_*.py`, `conftest.py`, `*_test.rs`, `*Test.java`, `*Tests.java`, `*TestCase.java`, `*.test.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`, `*.spec.{js,jsx,mjs,cjs,ts,tsx,mts,cts}` |
+| `docs` | `docs`, `doc`, `documentation`, `examples`, `example`, `samples`, `sample` | `*.md`, `*.mdx`, `*.rst`, `*.adoc` |
+| `product` | everything else | |
+
+`vendor/` and `node_modules/` are still skipped by the scanner walk, as before, so they only appear if you scan inside one or a path such as `third_party/` that is not skipped.
+
+Override or extend the built-in patterns with `--path-class glob=class` (repeatable, first match wins, evaluated before the built-ins). `*` matches within one path segment and `**` any number of segments. A glob without `/` matches a directory or file name at any depth; a glob with `/` is anchored at the scanned path; a trailing `/` means everything below.
+
+```bash
+# Treat integration/ as test code and generated code as vendor
+pqcscope scan . --fail-on high \
+  --path-class 'integration/**=test' --path-class '*.pb.go=vendor'
+
+# Gate on test, vendor and docs paths too
+pqcscope scan . --fail-on high --fail-on-include-nonproduct
+```
+
+Where the class is recorded: the text report adds a `path class:` line to every non-product finding; SARIF results carry `properties.pathClass`; CBOM components carry the property `pqcscope:path-class`. Severity, SARIF `level` and the finding itself are unchanged.
 
 ### Tree-sitter layer (Rust, Go, Java, Python)
 
@@ -154,7 +184,7 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`), `format`, `output`, `rules-dir`, `go-version`.
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`), `fail-on-include-nonproduct` (default `false`), `format`, `output`, `rules-dir`, `go-version`.
 
 The full copy-paste workflow for another repository, with `pull_request`, `push` and `workflow_dispatch` triggers (inputs `path` and `fail-on`), SARIF and CBOM steps, the SARIF upload and the required permissions, is kept in one place: [AGENTS.md, section 1](AGENTS.md#1-add-the-github-action-to-a-target-repository).
 

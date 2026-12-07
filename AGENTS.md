@@ -33,6 +33,7 @@ The Action has no `lang` input; it always scans every language the CLI supports.
 | --- | --- | --- |
 | `path` | `.` | Path to scan, relative to the workspace |
 | `fail-on` | `high` | Fail the step (CLI exit 2) on findings at or above `low`, `medium`, or `high` |
+| `fail-on-include-nonproduct` | `false` | `true` lets findings in test, vendor and docs paths trip `fail-on` too |
 | `format` | `sarif` | `cbom`, `sarif`, or `text` |
 | `output` | `pqcscope.sarif` | Report file path |
 | `rules-dir` | _(empty)_ | Optional extra YAML rule packs |
@@ -164,10 +165,14 @@ Flags (from the CLI):
 | `--format` | `text` (default; also accepts `txt` or `md`), `sarif`, or `cbom` |
 | `--output` | Write the report to this file (default: stdout) |
 | `--fail-on` | Exit 2 on findings at or above `low`, `medium`, or `high`. Default: no gate |
+| `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
+| `--path-class` | Override the path class: `glob=class` (class is `product`, `test`, `vendor` or `docs`), repeatable, first match wins |
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
 | `--rules-dir` | Additional YAML rule packs |
 
 Aliases such as `py`, `golang`, `rs`, `js`/`ts`, and `conf` are accepted. The CLI `--lang` help text currently omits `config`; `config` is valid and is documented in the README.
+
+Path classes: every finding is tagged `product`, `test`, `vendor` or `docs` from its path relative to the scanned path (`_test.go`, `test/`, `tests/`, `__tests__/`, `spec/`, `testdata/`, `fixtures/`, `src/test/`, `*.test.ts`, `*.spec.ts` are `test`; `third_party/` and `node_modules/` are `vendor`; `docs/`, `examples/` and `*.md` are `docs`). Tagged findings are still reported (text `path class:` line, SARIF `properties.pathClass`, CBOM property `pqcscope:path-class`), but only `product` findings trip `--fail-on` unless `--fail-on-include-nonproduct` is set. The full pattern list is in the README, section "Path classes".
 
 Exit codes: `0` success (including findings below the `--fail-on` threshold, or when `--fail-on` is unset); `2` when a finding meets or exceeds `--fail-on` (`info` never trips the gate; `critical` is above `high`); `1` for other errors (missing path, unknown flag or format, and similar). The Action's default `--fail-on high` is stricter than the CLI default.
 

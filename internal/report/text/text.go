@@ -64,6 +64,9 @@ func Render(findings []finding.Finding) []byte {
 		}
 		fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, strings.ToUpper(f.Severity), title)
 		fmt.Fprintf(&b, "   %s:%d\n", f.File, f.Line)
+		if !f.IsProduct() {
+			fmt.Fprintf(&b, "   path class: %s (does not trip --fail-on unless --fail-on-include-nonproduct)\n", f.PathClass)
+		}
 		if f.Verdict != "" {
 			if f.Category != "" && f.Category != f.Verdict {
 				fmt.Fprintf(&b, "   verdict: %s (%s)\n", f.Verdict, f.Category)
