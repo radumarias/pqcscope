@@ -38,8 +38,8 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				ID:               f.RuleID,
 				Name:             f.Title,
 				ShortDescription: text{Text: firstNonEmpty(f.Title, f.RuleID)},
-				FullDescription:  text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
-				Help:             text{Text: help},
+				FullDescription:  optText(firstNonEmpty(f.Message, f.Title, f.RuleID)),
+				Help:             optText(help),
 				Properties: map[string]any{
 					"severity":    f.Severity,
 					"priority":    f.Priority,
@@ -71,7 +71,7 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 					Region: region{
 						StartLine:   f.Line,
 						StartColumn: f.Column,
-						Snippet:     text{Text: f.Snippet},
+						Snippet:     optText(f.Snippet),
 					},
 				},
 			}},
@@ -107,6 +107,16 @@ func sarifLevel(sev string) string {
 	default:
 		return "note"
 	}
+}
+
+// optText returns nil for an empty string so that optional SARIF message
+// objects are omitted instead of being written as {} (the schema requires
+// "text" whenever a message object is present).
+func optText(s string) *text {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return &text{Text: s}
 }
 
 func firstNonEmpty(values ...string) string {
@@ -145,8 +155,8 @@ type sarifRule struct {
 	ID               string         `json:"id"`
 	Name             string         `json:"name,omitempty"`
 	ShortDescription text           `json:"shortDescription"`
-	FullDescription  text           `json:"fullDescription,omitempty"`
-	Help             text           `json:"help,omitempty"`
+	FullDescription  *text          `json:"fullDescription,omitempty"`
+	Help             *text          `json:"help,omitempty"`
 	Properties       map[string]any `json:"properties,omitempty"`
 }
 
@@ -174,9 +184,9 @@ type artifactLocation struct {
 }
 
 type region struct {
-	StartLine   int  `json:"startLine,omitempty"`
-	StartColumn int  `json:"startColumn,omitempty"`
-	Snippet     text `json:"snippet,omitempty"`
+	StartLine   int   `json:"startLine,omitempty"`
+	StartColumn int   `json:"startColumn,omitempty"`
+	Snippet     *text `json:"snippet,omitempty"`
 }
 
 type text struct {

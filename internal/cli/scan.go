@@ -16,6 +16,7 @@ import (
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/report/cbom"
 	"github.com/radumarias/pqcscope/internal/report/sarif"
+	"github.com/radumarias/pqcscope/internal/report/schema"
 	"github.com/radumarias/pqcscope/internal/report/text"
 	"github.com/radumarias/pqcscope/internal/rules"
 	"github.com/radumarias/pqcscope/internal/scan"
@@ -30,6 +31,7 @@ func newScanCmd() *cobra.Command {
 		failOn   string
 		rulesDir string
 		langs    []string
+		validate bool
 	)
 	cmd := &cobra.Command{
 		Use:   "scan <path>",
@@ -56,6 +58,11 @@ func newScanCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if validate {
+				if err := validateReport(format, body); err != nil {
+					return err
+				}
+			}
 			if err := writeOutput(cmd.OutOrStdout(), output, body); err != nil {
 				return err
 			}
@@ -78,6 +85,7 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit 2 if findings are at or above this severity (low, medium, high)")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
+	cmd.Flags().BoolVar(&validate, "validate", false, "Validate cbom/sarif output against the embedded CycloneDX 1.7 / SARIF 2.1.0 JSON schemas before writing it")
 	return cmd
 }
 
@@ -112,6 +120,18 @@ func render(format, root string, findings []finding.Finding) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("unknown --format %q (want cbom, sarif, or text)", format)
 	}
+}
+
+// validateReport checks a rendered cbom or sarif report against its vendored
+// JSON schema. Text output has no schema and always passes.
+func validateReport(format string, body []byte) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "cbom":
+		return schema.ValidateCBOM(body)
+	case "sarif":
+		return schema.ValidateSARIF(body)
+	}
+	return nil
 }
 
 func writeOutput(w io.Writer, path string, body []byte) error {
