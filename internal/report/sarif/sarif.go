@@ -141,12 +141,15 @@ type driver struct {
 	Rules          []sarifRule `json:"rules,omitempty"`
 }
 
+// Optional text objects use omitzero, not omitempty: omitempty never drops a
+// struct, and the SARIF schema requires "text" in fullDescription and help, so
+// an empty object makes the file invalid.
 type sarifRule struct {
 	ID               string         `json:"id"`
 	Name             string         `json:"name,omitempty"`
 	ShortDescription text           `json:"shortDescription"`
-	FullDescription  text           `json:"fullDescription,omitempty"`
-	Help             text           `json:"help,omitempty"`
+	FullDescription  text           `json:"fullDescription,omitzero"`
+	Help             text           `json:"help,omitzero"`
 	Properties       map[string]any `json:"properties,omitempty"`
 }
 
@@ -176,7 +179,7 @@ type artifactLocation struct {
 type region struct {
 	StartLine   int  `json:"startLine,omitempty"`
 	StartColumn int  `json:"startColumn,omitempty"`
-	Snippet     text `json:"snippet,omitempty"`
+	Snippet     text `json:"snippet,omitzero"`
 }
 
 type text struct {
