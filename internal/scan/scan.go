@@ -108,6 +108,16 @@ func Dir(root string, loaded []rules.Rule) ([]finding.Finding, error) {
 // (internal/scan/treesitter; Java also by the lexer fallback), and YAML
 // substring hits on lines those detectors already reported are dropped.
 func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
+	out, err := dirWithOptions(root, loaded, opts)
+	for i := range out {
+		if out[i].Confidence == 0 {
+			out[i].Confidence = finding.ScoreConfidence(out[i])
+		}
+	}
+	return out, err
+}
+
+func dirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.Finding, error) {
 	info, err := os.Stat(root)
 	if err != nil {
 		return nil, err

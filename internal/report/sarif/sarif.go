@@ -16,6 +16,10 @@ type Meta struct {
 	ToolName       string
 	ToolVersion    string
 	InformationURI string
+	// Advisories are optional second-pass annotations keyed by
+	// finding.Fingerprint. They are written as the pqcscope.advisory result
+	// property and never change a result's ruleId, level or location.
+	Advisories map[string]finding.Advisory
 }
 
 // Render encodes findings as SARIF 2.1.0.
@@ -60,6 +64,23 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				"oid":       f.OID,
 			}
 		}
+		if f.Confidence > 0 || f.Source != "" {
+			if props == nil {
+				props = map[string]any{}
+			}
+			if f.Confidence > 0 {
+				props["confidence"] = f.Confidence
+			}
+			if f.Source != "" {
+				props["source"] = f.Source
+			}
+		}
+		if a, ok := meta.Advisories[finding.Fingerprint(f)]; ok {
+			if props == nil {
+				props = map[string]any{}
+			}
+			props["pqcscope.advisory"] = advisoryProps(a)
+		}
 		results = append(results, sarifResult{
 			Properties: props,
 			RuleID:     f.RuleID,
@@ -92,6 +113,24 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		}},
 	}
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+func advisoryProps(a finding.Advisory) map[string]any {
+	ev := make([]map[string]any, 0, len(a.Evidence))
+	for _, e := range a.Evidence {
+		ev = append(ev, map[string]any{"start": e.Start, "end": e.End, "text": e.Text})
+	}
+	return map[string]any{
+		"advisoryOnly":  true,
+		"fingerprint":   a.Fingerprint,
+		"verdict":       a.Verdict,
+		"confidence":    a.Confidence,
+		"rationale":     a.Rationale,
+		"evidence":      ev,
+		"model":         a.Model,
+		"promptVersion": a.PromptVersion,
+		"cached":        a.Cached,
+	}
 }
 
 func sarifLevel(sev string) string {

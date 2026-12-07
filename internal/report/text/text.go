@@ -26,6 +26,12 @@ var priorityOrder = map[string]int{
 
 // Render writes a human-readable prioritized finding list.
 func Render(findings []finding.Finding) []byte {
+	return RenderWithAdvisories(findings, nil)
+}
+
+// RenderWithAdvisories is Render plus an "advisory" line under each finding
+// that has an optional second-pass annotation (keyed by finding.Fingerprint).
+func RenderWithAdvisories(findings []finding.Finding, advisories map[string]finding.Advisory) []byte {
 	var b strings.Builder
 	if len(findings) == 0 {
 		b.WriteString("pqcscope: no findings\n")
@@ -82,6 +88,16 @@ func Render(findings []finding.Finding) []byte {
 		}
 		if len(f.Citations) > 0 {
 			fmt.Fprintf(&b, "   citations: %s\n", strings.Join(f.Citations, ", "))
+		}
+		if f.Source != "" {
+			fmt.Fprintf(&b, "   source: %s (model-extracted span, classified by pqcscope tables; excluded from --fail-on by default)\n", f.Source)
+		}
+		if a, ok := advisories[finding.Fingerprint(f)]; ok {
+			fmt.Fprintf(&b, "   advisory (%s, prompt %s; annotation only, does not change this finding): %s, confidence %.2f", a.Model, a.PromptVersion, a.Verdict, a.Confidence)
+			if a.Rationale != "" {
+				fmt.Fprintf(&b, " - %s", collapseSpace(a.Rationale))
+			}
+			b.WriteString("\n")
 		}
 		b.WriteString("\n")
 	}

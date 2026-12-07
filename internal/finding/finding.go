@@ -30,6 +30,20 @@ type Finding struct {
 	API       string // e.g. MessageDigest.getInstance
 	Verdict   string // broken, weak, or acceptable (quantum-risk verdict)
 	Category  string // quantum-vulnerable, classical-broken, classical-weak, hardcoded-key, acceptable
+
+	// Confidence is the detector's own deterministic confidence that the
+	// match is a real use of the algorithm, in (0, 1]. Zero means unset; the
+	// scan pipeline fills it with ScoreConfidence. It never changes the
+	// finding set, severity, fingerprint or exit code; it only decides which
+	// findings the optional second-pass advisor may look at.
+	Confidence float64
+
+	// Source names the backend that produced the finding when it is not a
+	// deterministic detector, e.g. "clairic" for a log finding whose span was
+	// extracted by a model and then classified by pqcscope's own tables.
+	// Empty for deterministic findings. Non-empty findings are excluded from
+	// --fail-on unless explicitly included.
+	Source string
 }
 
 // MaxSeverity returns the highest severity among findings, or Info if there are none.

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/radumarias/pqcscope/internal/finding"
@@ -19,6 +20,10 @@ type Meta struct {
 	Target      string
 	Timestamp   time.Time
 	Serial      string
+	// Advisories are optional second-pass annotations keyed by
+	// finding.Fingerprint, written as pqcscope:advisory:* properties. They
+	// never add, remove or change a component.
+	Advisories map[string]finding.Advisory
 }
 
 // Render encodes findings as a CycloneDX 1.7 CBOM. Every algorithm component
@@ -78,6 +83,23 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 			)
 			if f.API != "" {
 				props = append(props, property{Name: "pqcscope:api", Value: f.API})
+			}
+		}
+		if f.Confidence > 0 {
+			props = append(props, property{Name: "pqcscope:confidence", Value: strconv.FormatFloat(f.Confidence, 'f', -1, 64)})
+		}
+		if f.Source != "" {
+			props = append(props, property{Name: "pqcscope:source", Value: f.Source})
+		}
+		if a, ok := meta.Advisories[finding.Fingerprint(f)]; ok {
+			props = append(props,
+				property{Name: "pqcscope:advisory:verdict", Value: a.Verdict},
+				property{Name: "pqcscope:advisory:confidence", Value: strconv.FormatFloat(a.Confidence, 'f', -1, 64)},
+				property{Name: "pqcscope:advisory:model", Value: a.Model},
+				property{Name: "pqcscope:advisory:promptVersion", Value: a.PromptVersion},
+			)
+			if a.Rationale != "" {
+				props = append(props, property{Name: "pqcscope:advisory:rationale", Value: a.Rationale})
 			}
 		}
 		doc.Components = append(doc.Components, component{
