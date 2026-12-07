@@ -295,9 +295,25 @@ type Advisor interface {
 - Advisories are cached by model id + prompt version + `finding.Fingerprint` (`--advisor-cache file.json`). Swapping models changes only the annotation namespace, never the result set.
 - The core imports neither a provider nor `model` internals. `advisor.ModelAdvisor` adapts any `model.Backend`. A future local-model adapter is just another `model.Backend` (`--model-backend openai` already speaks the OpenAI-compatible chat API).
 
-### Clairic implementation (`internal/model`)
+#### Candidate advisor models (Dec 7, 2026)
 
-`model.Clairic` POSTs `{"model":"clairic","state":...,"fields":{...}}` to `https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai/run/@cf/cloudflare/clairic` with `Authorization: Bearer $CLOUDFLARE_API_TOKEN`. Credentials come from the environment only and never appear in errors or output. Clairic is a preview model under AS-IS terms; the API reports its model as `clairic-27b`. Text answers carry character spans into `state`, which `model.VerifySpan` checks before any value is used.
+Decision models fit the verdict step: they pick among the fixed options (likely-real, likely-false-positive, or unsure) with calibrated probabilities. They sit only in this optional advisor layer; they are not detectors and they never sit in the detection layer. Jev, Clef and Clef-flash are the verdict-model candidates. Clairic stays only as a span-extraction helper, not the verdict model.
+
+- **Jev** (TypeSafe, https://typesafe.ai/blog/introducing-system-one-models-and-jev): hosted only, early access or waitlist, US West Coast, $0.042 per million input tokens, output free, 70–500 ms, up to 255 options, no open weights announced.
+- **Clef / Clef-flash**, the Cloudflare alternative (https://developers.cloudflare.com/changelog/post/2026-10-01-clef-workers-ai/, https://blog.cloudflare.com/clef-decision-models/): compatible with the Jev / System One API, so one provider can cover Jev, Clef and Clef-flash at `POST /v1/systemone`. Clef is 27B (~209 ms median, $0.24/M input). Clef-flash is 9B (~39 ms median, $0.09/M at launch; one tracker lists $0.038 as of 10 Oct 2026). Both have a 64K context and open Apache-2.0 weights on Hugging Face (`Cloudflare/clef`, `Cloudflare/clef-flash`). Vendor benchmarks are self-reported.
+- **Clairic** stays only as a span-extraction helper, not the verdict model.
+
+#### Clef deployment options for CI
+
+Both Clef variants stay under this optional advisor / verdict layer, alongside Jev. The advisor is off by default in the GitHub Action. Enabling it never changes CI pass/fail, findings, fingerprints or the exit code. A System One (`POST /v1/systemone`) provider is planned, not built; the branch today has Clairic and OpenAI-compatible connectors only.
+
+1. **Option 1 (primary, no GPU):** a Clef-flash 4-bit CPU build (community GGUF, about 5 GB file, about 6–10 GB RAM) on llama.cpp `llama-server` (`/v1/systemone`) runs on a standard GitHub-hosted runner. No GPU is needed. Caveats: community builds, not from Cloudflare; about 95% the same answers as the original; CPU latency is unmeasured (estimate: seconds per request); cache the model file on the runner. Examples: `turintech/Clef-Flash-Artemis-GGUF` IQ4_XS is 4.94 GB and about 6–7 GiB peak RAM; ggml-org Q4_K_M is about 6.5 GB and about 10 GiB peak RAM. Sources: https://www.turintech.ai/blog/clef-flash-9b-compressed-with-artemis, https://huggingface.co/turintech/Clef-Flash-Artemis-GGUF/blob/main/RESULTS.md
+2. **Option 2:** the larger 27B Clef on a self-hosted GPU runner. Serve the open Apache-2.0 weights with SGLang (Docker, documented on H200/B200/B300 on the Clef-flash model card). Nothing leaves the network. Clef 27B effectively needs a GPU. Full-precision weights (Clef-flash BF16 18.2 GB, and Clef 27B) also need a GPU and do not fit a standard hosted runner.
+3. **Option 3 (fallback):** a hosted API (Workers AI, OpenRouter or DeepInfra) called with a repo secret (`CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`, or the equivalent). Fast, with per-token cost. Snippets of low-confidence findings leave the runner.
+
+### Clairic as a span-extraction helper (`internal/model`)
+
+`model.Clairic` is a span-extraction helper, not the verdict model. It POSTs `{"model":"clairic","state":...,"fields":{...}}` to `https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/ai/run/@cf/cloudflare/clairic` with `Authorization: Bearer $CLOUDFLARE_API_TOKEN`. Credentials come from the environment only and never appear in errors or output. Clairic is a preview model under AS-IS terms; the API reports its model as `clairic-27b`. Text answers carry character spans into `state`, which `model.VerifySpan` checks before any value is used.
 
 **Tradeoffs**
 
