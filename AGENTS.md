@@ -92,7 +92,7 @@ jobs:
       # No later step needs git credentials, so the token is not left in
       # .git/config while a scanner built from another repository runs.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           persist-credentials: false
 
@@ -134,7 +134,7 @@ jobs:
 
       - name: Upload reports as artifacts
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: pqcscope-reports
           path: |
