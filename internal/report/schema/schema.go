@@ -30,10 +30,10 @@ const (
 )
 
 var (
-	once     sync.Once
-	cdx      *jsonschema.Schema
-	sarif    *jsonschema.Schema
-	compiled error
+	once        sync.Once
+	cdx         *jsonschema.Schema
+	sarifSchema *jsonschema.Schema
+	compiled    error
 )
 
 func load() {
@@ -63,7 +63,7 @@ func load() {
 	if cdx, compiled = c.Compile(cdxRoot); compiled != nil {
 		return
 	}
-	sarif, compiled = c.Compile(sarifRoot)
+	sarifSchema, compiled = c.Compile(sarifRoot)
 }
 
 // ValidateCBOM checks a rendered CycloneDX document against bom-1.7.schema.json.
@@ -81,7 +81,7 @@ func ValidateSARIF(doc []byte) error {
 	if compiled != nil {
 		return fmt.Errorf("load SARIF schema: %w", compiled)
 	}
-	return validate(sarif, "SARIF 2.1.0", doc)
+	return validate(sarifSchema, "SARIF 2.1.0", doc)
 }
 
 func validate(s *jsonschema.Schema, name string, doc []byte) error {
