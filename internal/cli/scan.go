@@ -108,9 +108,45 @@ func render(format, root string, findings []finding.Finding) ([]byte, error) {
 	case "cbom":
 		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root}, findings)
 	case "sarif":
-		return sarif.Render(sarif.Meta{ToolName: "pqcscope", ToolVersion: version.Version, InformationURI: "https://github.com/radumarias/pqcscope"}, findings)
+		return sarif.Render(sarif.Meta{
+			ToolName:       "pqcscope",
+			ToolVersion:    version.Version,
+			InformationURI: "https://github.com/radumarias/pqcscope",
+			BaseDir:        repoRelativeDir(root),
+		}, findings)
 	default:
 		return nil, fmt.Errorf("unknown --format %q (want cbom, sarif, or text)", format)
+	}
+}
+
+// repoRelativeDir returns the directory that finding paths are relative to
+// (target, or its parent when target is a file) as a slash-separated path from
+// the root of the Git work tree around it. It returns "" when that directory is
+// the root of the work tree, or is in no work tree.
+func repoRelativeDir(target string) string {
+	dir, err := filepath.Abs(target)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return ""
+	}
+	if !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	for top := dir; ; top = filepath.Dir(top) {
+		// .git is a directory in a clone, and a file in a worktree or a submodule.
+		if _, err := os.Lstat(filepath.Join(top, ".git")); err == nil {
+			rel, err := filepath.Rel(top, dir)
+			if err != nil || rel == "." {
+				return ""
+			}
+			return filepath.ToSlash(rel)
+		}
+		if top == filepath.Dir(top) {
+			return ""
+		}
 	}
 }
 

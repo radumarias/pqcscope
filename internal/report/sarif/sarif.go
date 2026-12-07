@@ -5,6 +5,7 @@ package sarif
 
 import (
 	"encoding/json"
+	"path"
 	"strings"
 
 	"github.com/radumarias/pqcscope/internal/finding"
@@ -16,6 +17,11 @@ type Meta struct {
 	ToolName       string
 	ToolVersion    string
 	InformationURI string
+	// BaseDir is the scanned directory as a slash-separated path from the
+	// root of its repository. Render puts it in front of every result path,
+	// because GitHub code scanning reads a relative path from the repository
+	// root. Empty leaves the paths relative to the scanned directory.
+	BaseDir string
 }
 
 // Render encodes findings as SARIF 2.1.0.
@@ -67,7 +73,7 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 			Message:    text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
 			Locations: []location{{
 				PhysicalLocation: physicalLocation{
-					ArtifactLocation: artifactLocation{URI: f.File},
+					ArtifactLocation: artifactLocation{URI: path.Join(meta.BaseDir, f.File)},
 					Region: region{
 						StartLine:   f.Line,
 						StartColumn: f.Column,

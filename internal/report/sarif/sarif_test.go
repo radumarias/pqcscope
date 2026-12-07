@@ -135,3 +135,25 @@ func TestRenderSARIFOmitsEmptyTextObjects(t *testing.T) {
 		t.Errorf("snippet text: %v", got)
 	}
 }
+
+func TestRenderSARIFBaseDir(t *testing.T) {
+	t.Parallel()
+	findings := []finding.Finding{{RuleID: "rust-weak-hash", File: "src/lib.rs", Line: 79, Severity: "high"}}
+	for base, want := range map[string]string{
+		"":            "src/lib.rs",
+		"crates/core": "crates/core/src/lib.rs",
+	} {
+		body, err := Render(Meta{BaseDir: base}, findings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc document
+		if err := json.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := doc.Runs[0].Results[0].Locations[0].PhysicalLocation.ArtifactLocation.URI
+		if got != want {
+			t.Errorf("BaseDir %q: uri %q, want %q", base, got, want)
+		}
+	}
+}
