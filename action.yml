@@ -55,13 +55,18 @@ runs:
 
     - name: Run pqcscope
       shell: bash
+      # The inputs reach the script as environment variables. Pasted into the
+      # script as text, a quote or "$(...)" in a value would run as shell code.
+      env:
+        PQCSCOPE_PATH: ${{ inputs.path }}
+        PQCSCOPE_FAIL_ON: ${{ inputs.fail-on }}
+        PQCSCOPE_FORMAT: ${{ inputs.format }}
+        PQCSCOPE_OUTPUT: ${{ inputs.output }}
+        PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
       run: |
-        extra=()
-        if [ -n "${{ inputs.rules-dir }}" ]; then
-          extra+=(--rules-dir "${{ inputs.rules-dir }}")
+        args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "$PQCSCOPE_FAIL_ON")
+        if [ -n "$PQCSCOPE_RULES_DIR" ]; then
+          args+=(--rules-dir "$PQCSCOPE_RULES_DIR")
         fi
-        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${{ inputs.path }}" \
-          --format "${{ inputs.format }}" \
-          --output "${{ inputs.output }}" \
-          --fail-on "${{ inputs.fail-on }}" \
-          "${extra[@]}"
+        # "--" ends the flags, so a path that starts with "-" stays a path.
+        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "$PQCSCOPE_PATH"
