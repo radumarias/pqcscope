@@ -22,6 +22,9 @@ func AnalyzeJava(path string, src []byte) []finding.Finding { return nil }
 // AnalyzePython is a no-op without cgo.
 func AnalyzePython(path string, src []byte) []finding.Finding { return nil }
 
+// AnalyzeNode is a no-op without cgo.
+func AnalyzeNode(path string, src []byte) []finding.Finding { return nil }
+
 // AnalyzePythonProject is a no-op without cgo.
 func AnalyzePythonProject(path string, src []byte, ix *PyIndex) []finding.Finding { return nil }
 

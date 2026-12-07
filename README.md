@@ -18,7 +18,7 @@ pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulne
 >
 > <sub>Works with:</sub> <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Claude.ai" src="https://img.shields.io/badge/Claude.ai-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Cursor" src="https://img.shields.io/badge/Cursor-000000?style=flat-square&logo=cursor&logoColor=white"> <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub_Copilot-24292F?style=flat-square&logo=githubcopilot&logoColor=white"> <img alt="Codex" src="https://img.shields.io/badge/Codex-10A37F?style=flat-square&logo=openai&logoColor=white">
 
-**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go, Java and Python are scanned by a tree-sitter layer (plus the Java lexer fallback, the Python YAML fallback without cgo, and the config detector). Python `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list, as `Cargo.lock` is for Rust. Node, other lockfile formats, and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
+**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go, Java, Python and Node/TypeScript are scanned by a tree-sitter layer (plus the Java lexer fallback, the Python and Node YAML fallbacks without cgo, and the config detector). Python `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list, as `Cargo.lock` is for Rust and `package-lock.json` / `yarn.lock` / `package.json` are for Node. Other lockfile formats and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
 
 A week-1 benchmark (6 December 2026) of existing tools on 35 labelled fixtures caught about 8–10 findings. None detected Rust source APIs, and most CycloneDX documents failed schema checks because algorithm OIDs were missing. pqcscope aims to close that gap.
 
@@ -44,7 +44,7 @@ cd pqcscope
 go build -o pqcscope ./cmd/pqcscope
 ```
 
-The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without one, or with `CGO_ENABLED=0`, the binary still builds: Java uses the pure-Go lexer, and Rust, Go and Python fall back to the YAML substring rules. Python and Rust lockfile parsers do not need cgo.
+The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without one, or with `CGO_ENABLED=0`, the binary still builds: Java uses the pure-Go lexer, and Rust, Go, Python and Node fall back to the YAML substring rules. Python, Rust and Node lockfile parsers do not need cgo.
 
 ## For AI agents
 
@@ -111,9 +111,9 @@ pqcscope scan . --fail-on high --fail-on-include-nonproduct
 
 Where the class is recorded: the text report adds a `path class:` line to every non-product finding; SARIF results carry `properties.pathClass`; CBOM components carry the property `pqcscope:path-class`. Severity, SARIF `level` and the finding itself are unchanged.
 
-### Tree-sitter layer (Rust, Go, Java, Python)
+### Tree-sitter layer (Rust, Go, Java, Python, Node)
 
-`pqcscope scan --lang rust|go|java|python <path>` (and the default scan) parses those languages with the official tree-sitter grammars. Findings use the same verdict, category, severity and OID scheme as the Java catalog, including the ECDSA P-256 escalation and the X25519 hybrid recommendation. `go.mod` (`go` below 1.24, `godebug tlsmlkem=0`) and `Cargo.toml` (quantum-vulnerable crates, rustls with only the ring provider) are checked as well.
+`pqcscope scan --lang rust|go|java|python|node <path>` (and the default scan) parses those languages with the official tree-sitter grammars. Findings use the same verdict, category, severity and OID scheme as the Java catalog, including the ECDSA P-256 escalation and the X25519 hybrid recommendation. `go.mod` (`go` below 1.24, `godebug tlsmlkem=0`) and `Cargo.toml` (quantum-vulnerable crates, rustls with only the ring provider) are checked as well.
 
 Rust crypto crates are also matched against a curated, embedded list (`internal/rules/crates/rust-crypto-crates.yml`, with version gates such as rustls below 0.23.27). `Cargo.lock` is parsed, and each matched crate and version is reported at its lockfile line with the shortest dependency path from a workspace crate (`transitive via p2p-transfer → iroh → rustls → ring`); crates a workspace crate depends on directly keep their `Cargo.toml` finding. Cargo features that select the ring backend (iroh `tls-ring`, quinn `rustls-ring`, reqwest 0.12 `rustls-tls*`, and rustls, tokio-rustls and hyper-rustls with `ring` and default features off; mapping in `rust-tls-features.yml`) are reported as non-post-quantum TLS backends, with a note whether `Cargo.lock` resolves ring. MD5 is also detected through the `chksum_md5` crate and, at medium severity, through enum variants such as `HashKind::Md5` (verify if integrity-only). These manifest and lockfile checks do not need cgo.
 
@@ -122,7 +122,11 @@ Python source is parsed with `tree-sitter-python`. The detector resolves import 
 
 `requirements*.txt` (including `-r` includes), `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` (PEP 621, PEP 735, Poetry) are matched against a curated list (`internal/rules/pypi/python-crypto-packages.yml`). A lockfile-only hit is inventory (low or medium, never critical); dev-only entries are lowered one step. A package declared in `pyproject.toml` and resolved by a lockfile is reported once, on the lockfile line. Version gates are added only when official release notes were checked (cryptography 47.0.0 / 48.0.0 for ML-KEM and ML-DSA); otherwise the notes say "unknown".
 
-This layer needs cgo and a C compiler. Builds with `CGO_ENABLED=0`, or without a C compiler, compile a stub instead: Java keeps the pure-Go lexer described below, and Rust, Go and Python fall back to the built-in YAML substring rules. The Python lockfile parsers do not need cgo.
+TypeScript and JavaScript source (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`) is parsed with `tree-sitter-typescript` / `tree-sitter-javascript`. The detector resolves ES imports, CommonJS `require` (including destructuring and `require('crypto').webcrypto`), TypeScript `import x = require(...)`, aliases and the global WebCrypto object, and reports only calls that resolve to a known crypto API, so comments, strings and look-alike local names are not matched. It covers `node:crypto` (RSA, ECDSA/ECDH including the P-256 escalation, Ed25519/X25519, DH, DSA, SHA-1/MD5, AES-128/192 at medium, DES/3DES/RC4/ECB), WebCrypto `subtle`, and common libraries (node-forge, jsonwebtoken/jose RS*/ES*/PS*/EdDSA and JWE RSA-OAEP/ECDH-ES, elliptic, node-rsa, crypto-js, tweetnacl, `@noble/curves`, jsrsasign). There is no cross-file tracking yet. Without cgo the built-in Node YAML rules still run over a comment-free view of the file (`jslex.go`).
+
+`package-lock.json` and `npm-shrinkwrap.json` (lockfile v1 and v2/v3), `yarn.lock` (classic v1 and Berry) and `package.json` are matched against a curated list (`internal/rules/npm/node-crypto-packages.yml`). A lockfile-only hit is inventory (low or medium, never critical); dev-only entries are lowered one step. A package declared in `package.json` and resolved by a lockfile is reported once, on the direct lockfile entry. Version gates are added only when an official advisory was checked (crypto-js before 4.2.0, CVE-2023-46233); otherwise the notes say "unknown".
+
+This layer needs cgo and a C compiler. Builds with `CGO_ENABLED=0`, or without a C compiler, compile a stub instead: Java keeps the pure-Go lexer described below, and Rust, Go, Python and Node fall back to the built-in YAML substring rules. The Python and Node lockfile parsers do not need cgo.
 
 ### Java detector
 
@@ -194,7 +198,7 @@ The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 
 - The project is licensed under Apache-2.0. By contributing, you license your work under the same terms. A CLA is not required for this pre-alpha.
 - Detection must stay rule-based. Do not add an LLM to the scan path.
-- Built-in rules live in `internal/rules/builtin/` as YAML. Rust, Go, Java and Python source is scanned by the tree-sitter layer in `internal/scan/treesitter/` (needs cgo); Java also keeps the lexer fallback. The YAML `pattern` field is the fallback when the tree-sitter layer is not compiled in. New rules need a golden fixture under `testdata/fixtures/` and a passing unit test.
+- Built-in rules live in `internal/rules/builtin/` as YAML. Rust, Go, Java, Python and Node source is scanned by the tree-sitter layer in `internal/scan/treesitter/` (needs cgo); Java also keeps the lexer fallback. The YAML `pattern` field is the fallback when the tree-sitter layer is not compiled in. New rules need a golden fixture under `testdata/fixtures/` and a passing unit test.
 - Prefer a missed call over a noisy match. Accuracy beats coverage.
 - Run `gofmt`, `go vet ./...`, and `go test ./...` before opening a pull request.
 - Do not invent library version gates or remediation APIs that have not been checked against current vendor documentation. Record unknown rather than guessing.

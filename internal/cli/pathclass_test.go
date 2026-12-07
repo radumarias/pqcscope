@@ -194,3 +194,39 @@ func TestPathClassOverrideFlag(t *testing.T) {
 		t.Fatal("expected error for unknown class")
 	}
 }
+
+// Node (TypeScript/JavaScript) findings from the Node detector are tagged
+// like every other language: the tag is applied to all findings after the scan.
+func TestNodeFindingsGetPathClass(t *testing.T) {
+	t.Parallel()
+	out, err := runScan(t, pathtagsFixture(t), "--lang", "node", "--format", "sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := classLines(t, out)
+	want := "web/app.js product\nweb/app.spec.ts test\nweb/app.test.ts test\n"
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A package-lock.json finding from the npm dependency parser is tagged by its
+// directory.
+func TestNodeLockfileFindingsGetPathClass(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, n := range []string{"package-lock.json", "package.json"} {
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(pathtagsFixture(t)), "fixtures", "node", "deps", "npm-v3", n))
+		if err == nil {
+			writeFile(t, root, "e2e/"+n, string(b))
+		}
+	}
+	out, err := runScan(t, root, "--format", "sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := classLines(t, out)
+	if !strings.Contains(got, "e2e/package-lock.json test") {
+		t.Fatalf("lockfile finding not tagged test:\n%s", got)
+	}
+}

@@ -1,0 +1,18 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-yaml-md5
+language: node
+library: node:crypto
+primitive: hash
+quantum: classical
+severity: high
+priority: classical
+oid: 1.2.840.113549.2.5
+title: MD5 hash with node:crypto
+description: >
+  crypto.createHash("md5") uses MD5, which has practical collision attacks.
+  Substring fallback for builds without cgo; with cgo the tree-sitter
+  Node detector reports this under its own rule IDs.
+pattern: "createHash('md5')"
+remediation: node-hash-use-sha256

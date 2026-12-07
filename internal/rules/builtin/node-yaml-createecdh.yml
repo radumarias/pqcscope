@@ -1,0 +1,22 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+
+id: node-yaml-createecdh
+language: node
+library: node:crypto
+primitive: key-agree
+quantum: vulnerable
+severity: medium
+priority: key-exchange
+oid: 1.3.132.1.12
+title: ECDH key agreement with node:crypto
+description: >
+  crypto.createECDH performs classical elliptic-curve Diffie-Hellman, which is quantum-vulnerable.
+  Substring fallback for builds without cgo; with cgo the tree-sitter
+  Node detector reports this under its own rule IDs.
+pattern: "createECDH("
+citations:
+  - ir8547-deprecated-after-2030
+  - eu-high-risk-2030
+  - dnsc-inventory
+remediation: node-ecdh-migrate-mlkem-hybrid
