@@ -41,6 +41,63 @@ jobs:
       - name: Build
         run: go build ./cmd/pqcscope
 
+  # Runs the composite Action the way another repository does. pqcscope is
+  # checked out into a subdirectory, so the workspace root has no go.mod and
+  # the Action has to build from its own directory.
+  action:
+    name: action (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: pqcscope
+
+      - name: Scan the fixtures (SARIF, no gate)
+        uses: ./pqcscope
+        with:
+          path: pqcscope/testdata/fixtures
+          format: sarif
+          output: reports/pqcscope.sarif
+          fail-on: none
+
+      # fail-on is empty on purpose: the Action has to read it as "high".
+      - name: Scan the fixtures (CBOM, default gate)
+        id: gate
+        continue-on-error: true
+        uses: ./pqcscope
+        with:
+          path: pqcscope/testdata/fixtures
+          format: cbom
+          output: reports/pqcscope.cdx.json
+          fail-on: ""
+
+      - name: Check the reports
+        env:
+          GATE: ${{ steps.gate.outcome }}
+        run: |
+          # The gate failed the second scan, after it wrote its report.
+          test "$GATE" = failure
+          test -s reports/pqcscope.cdx.json
+          # SARIF paths start at the repository root, not at the scanned folder.
+          jq -e '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri]
+            | length > 0 and all(startswith("testdata/fixtures/"))' reports/pqcscope.sarif
+
+      # GitHub's upload-sarif action rejects a file that fails this schema.
+      - name: Validate the SARIF against the 2.1.0 schema
+        if: runner.os == 'Linux'
+        run: >-
+          pipx run check-jsonschema==0.40.0
+          --schemafile https://json.schemastore.org/sarif-2.1.0.json
+          reports/pqcscope.sarif
+
   test-nocgo:
     name: test (ubuntu, CGO_ENABLED=0)
     runs-on: ubuntu-latest
