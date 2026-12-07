@@ -135,6 +135,11 @@ func repoRelativeDir(target string) string {
 	if !info.IsDir() {
 		dir = filepath.Dir(dir)
 	}
+	// Git stores a file under its real path, so a symlinked directory on the
+	// way to the scanned path must not end up in the prefix.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
 	for top := dir; ; top = filepath.Dir(top) {
 		// .git is a directory in a clone, and a file in a worktree or a submodule.
 		if _, err := os.Lstat(filepath.Join(top, ".git")); err == nil {

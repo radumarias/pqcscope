@@ -146,6 +146,26 @@ func TestScanTextAndCBOMPathsStayScanRelative(t *testing.T) {
 	}
 }
 
+// A scan path that goes through a symlinked directory still gets the path that
+// Git stores the files under.
+func TestScanSARIFPathsResolveSymlinkedDirectories(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t, false)
+	link := filepath.Join(root, "link")
+	if err := os.Symlink("services", link); err != nil {
+		t.Skipf("cannot create a symlink here: %v", err)
+	}
+	uris := sarifURIs(t, scanOutput(t, "--format", "sarif", filepath.Join(link, "api")))
+	if len(uris) == 0 {
+		t.Fatal("no results")
+	}
+	for _, uri := range uris {
+		if uri != "services/api/keys.go" {
+			t.Errorf("uri %q, want %q", uri, "services/api/keys.go")
+		}
+	}
+}
+
 func TestRepoRelativeDir(t *testing.T) {
 	t.Parallel()
 	root := newRepo(t, false)
