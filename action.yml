@@ -52,6 +52,8 @@ runs:
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+        GOOS: ""
+        GOARCH: ""
       run: |
         # An earlier pqcscope step of this job already filled the directory.
         if [ -d "$RUNNER_TEMP/pqcscope-go" ]; then
@@ -60,9 +62,10 @@ runs:
         fi
         # The key covers what decides the content of the cache: the Go version,
         # the C compiler (the tree-sitter grammars are C) and the modules.
+        # $(go env CC) is not quoted, because CC can be a command with arguments.
         key=$({
           go env GOVERSION
-          "$(go env CC)" --version || true
+          $(go env CC) --version || true
           cat "$ACTION_PATH/go.sum"
         } | git hash-object --stdin)
         echo "key=$key" >> "$GITHUB_OUTPUT"
@@ -80,8 +83,9 @@ runs:
       # The module and build caches are the build's own, apart from the Go
       # caches of a caller that builds Go as well. -modcacherw keeps the module
       # cache writable, so the runner can delete it with its temp directory.
-      # GOFLAGS and GOWORK are set so that the caller's values cannot change
-      # this build.
+      # GOFLAGS and GOWORK are set, and GOOS and GOARCH are emptied, so that a
+      # caller's values for them cannot change this build: a job that
+      # cross-compiles still gets a scanner for the runner it is on.
       env:
         ACTION_PATH: ${{ github.action_path }}
         CGO_ENABLED: "1"
@@ -89,6 +93,8 @@ runs:
         GOMODCACHE: ${{ runner.temp }}/pqcscope-go/mod
         GOFLAGS: -modcacherw
         GOWORK: "off"
+        GOOS: ""
+        GOARCH: ""
       run: |
         mkdir -p "$RUNNER_TEMP/pqcscope-bin"
         # -C builds inside the Action's own module. The working directory is the
@@ -119,7 +125,9 @@ runs:
         # workflow_dispatch input on a push event, sends an empty value and does
         # not get the default declared above. Without the fallbacks here, an
         # empty fail-on would switch the gate off; "none" is the value for that.
-        args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "${PQCSCOPE_FAIL_ON:-high}")
+        # A value of only spaces or a newline counts as empty.
+        fail_on="${PQCSCOPE_FAIL_ON//[[:space:]]/}"
+        args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "${fail_on:-high}")
         if [ -n "$PQCSCOPE_RULES_DIR" ]; then
           args+=(--rules-dir "$PQCSCOPE_RULES_DIR")
         fi

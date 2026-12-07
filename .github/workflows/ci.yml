@@ -54,6 +54,11 @@ jobs:
     defaults:
       run:
         shell: bash
+    # A caller that cross-compiles sets these for its whole job. The Action
+    # still has to build a scanner that runs on the runner.
+    env:
+      GOOS: plan9
+      GOARCH: "386"
     steps:
       - name: Checkout
         uses: actions/checkout@v5
