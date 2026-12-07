@@ -14,11 +14,11 @@ func NewRoot() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:           "pqcscope",
 		Short:         "Inventory quantum-vulnerable cryptography in a repository",
-		Long:          "pqcscope is a SonarQube-free scanner for quantum-vulnerable cryptography. It emits a CycloneDX 1.7 CBOM with algorithm OIDs, SARIF, and a prioritized human report. Detection is rule-based; there is no LLM in the scan path.",
+		Long:          "pqcscope is a SonarQube-free scanner for quantum-vulnerable cryptography. It emits a CycloneDX 1.7 CBOM with algorithm OIDs, SARIF, and a prioritized human report. Detection is rule-based; there is no LLM in the default scan path. Log scanning (pqcscope logs, scan --logs) is opt-in, and the model-backed --classifier clairic and --advisor options are experimental, off by default and never change deterministic results.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	cmd.AddCommand(newScanCmd(), newRulesCmd(), newVersionCmd())
+	cmd.AddCommand(newScanCmd(), newLogsCmd(), newRulesCmd(), newVersionCmd())
 	return cmd
 }
 

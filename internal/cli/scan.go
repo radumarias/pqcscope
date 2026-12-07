@@ -20,7 +20,6 @@ import (
 	"github.com/radumarias/pqcscope/internal/report/text"
 	"github.com/radumarias/pqcscope/internal/rules"
 	"github.com/radumarias/pqcscope/internal/scan"
-	"github.com/radumarias/pqcscope/internal/severity"
 	"github.com/radumarias/pqcscope/internal/version"
 )
 
@@ -32,6 +31,9 @@ func newScanCmd() *cobra.Command {
 		rulesDir string
 		langs    []string
 		validate bool
+		logs     []string
+		lf       logFlags
+		af       advisorFlags
 	)
 	cmd := &cobra.Command{
 		Use:   "scan <path>",
@@ -49,35 +51,20 @@ func newScanCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--lang: %w", err)
 			}
+			ctx, cancel := signalContext(cmd)
+			defer cancel()
 			result, err := scan.DirWithOptions(args[0], loaded, scan.Options{Languages: selected})
 			if err != nil {
 				return err
 			}
-
-			body, err := render(format, args[0], result)
-			if err != nil {
-				return err
-			}
-			if validate {
-				if err := validateReport(format, body); err != nil {
+			if len(logs) > 0 {
+				logFindings, err := scanLogs(ctx, cmd, logs, lf)
+				if err != nil {
 					return err
 				}
+				result = append(result, logFindings...)
 			}
-			if err := writeOutput(cmd.OutOrStdout(), output, body); err != nil {
-				return err
-			}
-
-			if failOn == "" {
-				return nil
-			}
-			threshold, err := severity.Parse(failOn)
-			if err != nil {
-				return fmt.Errorf("--fail-on: %w", err)
-			}
-			if finding.MaxSeverity(result) >= threshold && threshold > severity.Info {
-				return &ExitError{Code: 2, Message: fmt.Sprintf("findings at or above %s", strings.ToLower(failOn))}
-			}
-			return nil
+			return finish(ctx, cmd, args[0], result, format, output, failOn, validate, lf, af)
 		},
 	}
 	cmd.Flags().StringVar(&format, "format", "text", "Output format: cbom, sarif, or text")
@@ -85,6 +72,9 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit 2 if findings are at or above this severity (low, medium, high)")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
+	cmd.Flags().StringArrayVar(&logs, "logs", nil, "Also scan these log files (opt-in; - for stdin, gzip auto-detected); repeatable. See `pqcscope logs --help`")
+	lf.register(cmd.Flags())
+	af.register(cmd.Flags())
 	cmd.Flags().BoolVar(&validate, "validate", false, "Validate cbom/sarif output against the embedded CycloneDX 1.7 / SARIF 2.1.0 JSON schemas before writing it")
 	return cmd
 }
@@ -110,13 +100,17 @@ func checkScanTarget(target string) error {
 }
 
 func render(format, root string, findings []finding.Finding) ([]byte, error) {
+	return renderWith(format, root, findings, nil)
+}
+
+func renderWith(format, root string, findings []finding.Finding, adv map[string]finding.Advisory) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "text", "txt", "md":
-		return text.Render(findings), nil
+		return text.RenderWithAdvisories(findings, adv), nil
 	case "cbom":
-		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root}, findings)
+		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root, Advisories: adv}, findings)
 	case "sarif":
-		return sarif.Render(sarif.Meta{ToolName: "pqcscope", ToolVersion: version.Version, InformationURI: "https://github.com/radumarias/pqcscope"}, findings)
+		return sarif.Render(sarif.Meta{ToolName: "pqcscope", ToolVersion: version.Version, InformationURI: "https://github.com/radumarias/pqcscope", Advisories: adv}, findings)
 	default:
 		return nil, fmt.Errorf("unknown --format %q (want cbom, sarif, or text)", format)
 	}
