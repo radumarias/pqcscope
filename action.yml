@@ -42,18 +42,67 @@ runs:
       uses: actions/setup-go@v5
       with:
         go-version: ${{ inputs.go-version }}
-        cache-dependency-path: ${{ github.action_path }}/go.sum
+        # setup-go can only key its cache on files in the caller's workspace,
+        # and this build's go.sum is in the Action's directory. The steps below
+        # cache the build instead.
+        cache: false
 
-    - name: Build pqcscope
+    - name: Key the Go cache
+      id: go-cache
       shell: bash
       env:
         ACTION_PATH: ${{ github.action_path }}
+      run: |
+        # An earlier pqcscope step of this job already filled the directory.
+        if [ -d "$RUNNER_TEMP/pqcscope-go" ]; then
+          echo "warm=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # The key covers what decides the content of the cache: the Go version,
+        # the C compiler (the tree-sitter grammars are C) and the modules.
+        key=$({
+          go env GOVERSION
+          "$(go env CC)" --version || true
+          cat "$ACTION_PATH/go.sum"
+        } | git hash-object --stdin)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Go cache
+      id: go-cache-restore
+      if: steps.go-cache.outputs.warm != 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}/pqcscope-go
+        key: pqcscope-go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.key }}
+
+    - name: Build pqcscope
+      shell: bash
+      # The module and build caches are the build's own, apart from the Go
+      # caches of a caller that builds Go as well. -modcacherw keeps the module
+      # cache writable, so the runner can delete it with its temp directory.
+      # GOFLAGS and GOWORK are set so that the caller's values cannot change
+      # this build.
+      env:
+        ACTION_PATH: ${{ github.action_path }}
         CGO_ENABLED: "1"
+        GOCACHE: ${{ runner.temp }}/pqcscope-go/build
+        GOMODCACHE: ${{ runner.temp }}/pqcscope-go/mod
+        GOFLAGS: -modcacherw
+        GOWORK: "off"
       run: |
         mkdir -p "$RUNNER_TEMP/pqcscope-bin"
         # -C builds inside the Action's own module. The working directory is the
         # caller's workspace, and Go would look for go.mod there.
         go build -C "$ACTION_PATH" -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" ./cmd/pqcscope
+
+    # Saved here and not at the end of the job, where a scan that fails the
+    # gate would skip it.
+    - name: Save the Go cache
+      if: steps.go-cache.outputs.warm != 'true' && steps.go-cache-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/pqcscope-go
+        key: ${{ steps.go-cache-restore.outputs.cache-primary-key }}
 
     - name: Run pqcscope
       shell: bash
