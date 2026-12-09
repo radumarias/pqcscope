@@ -207,6 +207,10 @@ The full copy-paste workflow for another repository, with `pull_request`, `push`
 
 The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 
+## Container image and worker
+
+A `Dockerfile` builds the CLI (with cgo) into a small non-root image whose entry point scans a mounted directory, writes SARIF and CBOM reports and exits 0, 2 (findings at or above `--fail-on`) or 1 (error). There is also an example Kubernetes Job. See [docs/deploy-worker.md](docs/deploy-worker.md). The image is not published yet.
+
 ## Contributing
 
 - The project is licensed under Apache-2.0. By contributing, you license your work under the same terms. A CLA is not required for this pre-alpha.
