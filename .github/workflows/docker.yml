@@ -6,7 +6,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main, feat/worker-deploy] # TEMP: remove before merge
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
