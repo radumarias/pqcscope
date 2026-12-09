@@ -80,8 +80,10 @@ func TestScanPathClassGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
-		t.Fatalf("SARIF path classes differ from %s (UPDATE_GOLDEN=1 to regenerate)\n--- got\n%s--- want\n%s", golden, got, want)
+	// Git on Windows may check the golden file out with CRLF line endings.
+	wantNorm := strings.ReplaceAll(string(want), "\r\n", "\n")
+	if got != wantNorm {
+		t.Fatalf("SARIF path classes differ from %s (UPDATE_GOLDEN=1 to regenerate)\n--- got\n%s--- want\n%s", golden, got, wantNorm)
 	}
 }
 
