@@ -14,7 +14,7 @@ Open the repository you want pqcscope added to, then paste this text unchanged i
 Read https://github.com/radumarias/pqcscope/blob/main/AGENTS.md and follow it to add pqcscope to the current repository.
 
 1. Add the pqcscope GitHub Action workflow from section 1 of that file as .github/workflows/pqcscope-scan.yml. Keep its pull_request, push and workflow_dispatch triggers, keep the workflow_dispatch inputs path (default ".") and fail-on (low, medium or high; default high), and keep the SARIF and CBOM steps, the SARIF upload and the permissions block. Change push.branches if the default branch is not main.
-2. Configure it for this repository's languages: check which languages and lockfiles the repo contains and compare them with section 4 of AGENTS.md. The Action has no language input and scans every supported language by default, so leave it that way unless only part of the repo should be scanned. In that case, set the default of the path input to that folder. Tell me which languages pqcscope will cover here and which ones it does not support yet.
+2. Configure it for this repository's languages: check which languages and lockfiles the repo contains and compare them with section 4 of AGENTS.md. The Action has no language input and scans every supported language by default, so leave it that way unless only part of the repo should be scanned. In that case, make that folder the default path as step 3 of section 1 describes. Tell me which languages pqcscope will cover here and which ones it does not support yet.
 3. Check that the workflow file is valid YAML: parse it with a YAML parser, and run actionlint as well if it is available. Fix any errors.
 4. Do not change other files and do not push or open a pull request unless I ask. When you finish, summarize the file you added and the languages it covers.
 ```
@@ -23,16 +23,25 @@ Read https://github.com/radumarias/pqcscope/blob/main/AGENTS.md and follow it to
 
 1. Create `.github/workflows/pqcscope-scan.yml` in the target repo (name is conventional, not required).
 2. Paste the workflow below. If the default branch is not `main`, change the `push.branches` value.
-3. Commit and push the workflow. On the first `pull_request` or `push` to that branch, and on `workflow_dispatch`, the job builds pqcscope and scans the checkout.
+3. To scan one folder instead of the whole repository, replace `.` with that folder wherever the workflow uses it as a path: the `path` input default, the `inputs.path || '.'` fallback of both scan steps, and both `'.'` in the upload condition. Pull requests and pushes use the fallbacks, so changing only the input default is not enough.
+4. Commit and push the workflow. On the first `pull_request` or `push` to that branch, and on `workflow_dispatch`, the job builds pqcscope and scans the checkout.
 
-The official composite Action is `radumarias/pqcscope@main`. It works from another repository: the Action builds with `CGO_ENABLED=1` from `${{ github.action_path }}/cmd/pqcscope` (and caches `${{ github.action_path }}/go.sum`), not from the caller workspace. Pin a release tag once one exists. This repository's own dogfood workflow uses `uses: ./` and is `workflow_dispatch` only; the copy-paste below is the external form.
+The official composite Action is `radumarias/pqcscope@main`. Pin a release tag once one exists. It works from another repository:
+
+- It builds pqcscope with `CGO_ENABLED=1` inside its own directory (`go build -C`), so the caller needs no Go code and no `go.mod`.
+- It keeps the build's Go module and build caches in `$RUNNER_TEMP/pqcscope-go` and saves them with `actions/cache`, apart from any Go cache of the caller.
+- CI runs the Action from a workspace that is not the pqcscope module.
+
+The Action installs Go with `actions/setup-go` and leaves that Go first on `PATH`, with `GOTOOLCHAIN=local`, for the rest of the job. Run the scan in its own job, as the workflow below does, if other steps need a different Go.
+
+This repository's own dogfood workflow uses `uses: ./` and is `workflow_dispatch` only; the copy-paste below is the external form.
 
 The Action has no `lang` input; it always scans every language the CLI supports. Real inputs:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `path` | `.` | Path to scan, relative to the workspace |
-| `fail-on` | `high` | Fail the step (CLI exit 2) on findings at or above `low`, `medium`, or `high` |
+| `path` | `.` | Path to scan, relative to the workspace. An empty value means `.` |
+| `fail-on` | `high` | Fail the step (CLI exit 2) on findings at or above `low`, `medium`, or `high`. `none` never fails on findings. An empty value means `high` |
 | `fail-on-include-nonproduct` | `false` | `true` lets findings in test, vendor and docs paths trip `fail-on` too |
 | `format` | `sarif` | `cbom`, `sarif`, or `text` |
 | `output` | `pqcscope.sarif` | Report file path |
@@ -52,7 +61,7 @@ on:
   workflow_dispatch:
     inputs:
       path:
-        description: Path to scan, relative to the repository root ("." scans everything)
+        description: Path to scan, relative to the repository root ("." scans everything; any other path skips the code scanning upload)
         required: false
         default: "."
       fail-on:
@@ -66,19 +75,35 @@ permissions:
   contents: read
   security-events: write
 
+# A newer run for the same pull request or branch cancels the older one.
+# Manual runs each get their own group, so nothing cancels them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   scan:
     name: pqcscope
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       security-events: write
     steps:
+      # No later step needs git credentials, so the token is not left in
+      # .git/config while a scanner built from another repository runs.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # Later steps take a report file as proof that this run's scan wrote it,
+      # so delete any tracked copy, even after a checkout that failed part-way.
+      - name: Remove checked-in reports
+        if: ${{ !cancelled() }}
+        run: rm -rf pqcscope.sarif pqcscope.cdx.json
 
       - name: Scan (SARIF)
-        id: sarif
         uses: radumarias/pqcscope@main
         with:
           path: ${{ inputs.path || '.' }}
@@ -86,25 +111,31 @@ jobs:
           output: pqcscope.sarif
           fail-on: ${{ inputs.fail-on || 'high' }}
 
+      # Skipped when the SARIF scan wrote no report: this scan would repeat the
+      # build or path failure, or inventory a checkout that failed.
       - name: Scan (CycloneDX CBOM)
-        if: always()
+        if: ${{ !cancelled() && hashFiles('pqcscope.sarif') != '' }}
         uses: radumarias/pqcscope@main
         with:
           path: ${{ inputs.path || '.' }}
           format: cbom
           output: pqcscope.cdx.json
-          fail-on: ${{ inputs.fail-on || 'high' }}
+          # Inventory only: the SARIF step is the gate, and "none" never fails
+          # on findings.
+          fail-on: none
 
+      # Default-path scans only: a report for another path would replace the
+      # full results that code scanning keeps under this category.
       - name: Upload SARIF to code scanning
-        if: always() && hashFiles('pqcscope.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        if: ${{ !cancelled() && (inputs.path || '.') == '.' && hashFiles('pqcscope.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: pqcscope.sarif
           category: pqcscope
 
       - name: Upload reports as artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
         with:
           name: pqcscope-reports
           path: |
@@ -113,7 +144,14 @@ jobs:
           if-no-files-found: warn
 ```
 
-`inputs.path` and `inputs.fail-on` are set only on `workflow_dispatch`; the `||` fallbacks apply on `pull_request` and `push`. `if: always()` keeps the CBOM and uploads running if the SARIF step fails the `--fail-on` gate.
+How the workflow behaves:
+
+- **Inputs.** `inputs.path` and `inputs.fail-on` are set only on `workflow_dispatch`; the `||` fallbacks apply on `pull_request` and `push`.
+- **Gate.** Only the SARIF step can fail the job on findings. The CBOM step is an inventory of the same scan, so it uses `fail-on: none`.
+- **After a failed gate.** The CLI writes the report before it exits 2, and the later steps use `!cancelled()`, so the CBOM scan and both uploads still run. `!cancelled()` stops them when the run is cancelled, which `always()` does not. The condition is inside `${{ }}` because a YAML value cannot start with `!`.
+- **Report guards.** `hashFiles('pqcscope.sarif') != ''` is true only when this run's SARIF scan wrote the file, because the cleanup step deletes any checked-in copy first. When the scan wrote nothing (a build failure, a path that does not exist), the CBOM scan and the code scanning upload are skipped.
+- **Code scanning upload.** Only scans of the default path are uploaded. A manual run on another path would replace the full results that code scanning keeps under the `pqcscope` category; its reports are in the `pqcscope-reports` artifact.
+- **Concurrency.** A new push to a pull request or branch cancels the scan that is still running for it. Manual runs are never cancelled this way.
 
 ## 2. Install the CLI locally
 
@@ -134,7 +172,7 @@ go install github.com/radumarias/pqcscope/cmd/pqcscope@main
 
 The module path is `github.com/radumarias/pqcscope` (not the bare name `pqcscope`). The binary lands in `$(go env GOPATH)/bin` (usually `~/go/bin`); put that on `PATH`.
 
-Tree-sitter detectors need `CGO_ENABLED=1` (the default on most systems) and a C compiler (`gcc` or `clang`). With `CGO_ENABLED=0`, or without a C compiler, the binary still builds: Java uses the pure-Go lexer, and Rust and Go fall back to the built-in YAML substring rules. The GitHub Action always builds with `CGO_ENABLED=1`.
+Tree-sitter detectors need `CGO_ENABLED=1` (the default on most systems) and a C compiler (`gcc` or `clang`). With `CGO_ENABLED=0`, or without a C compiler, the binary still builds: Java uses the pure-Go lexer, and Rust, Go, Python and Node fall back to the built-in YAML substring rules. The Rust, Python and Node manifest and lockfile parsers do not need cgo. The GitHub Action always builds with `CGO_ENABLED=1`.
 
 Confirm the install:
 
@@ -164,7 +202,7 @@ Flags (from the CLI):
 | --- | --- |
 | `--format` | `text` (default; also accepts `txt` or `md`), `sarif`, or `cbom` |
 | `--output` | Write the report to this file (default: stdout) |
-| `--fail-on` | Exit 2 on findings at or above `low`, `medium`, or `high`. Default: no gate |
+| `--fail-on` | Exit 2 on findings at or above `low`, `medium`, or `high`. Default `none`: no gate |
 | `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
 | `--path-class` | Override the path class: `glob=class` (class is `product`, `test`, `vendor` or `docs`), repeatable, first match wins |
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
@@ -174,7 +212,7 @@ Aliases such as `py`, `golang`, `rs`, `js`/`ts`, and `conf` are accepted. The CL
 
 Path classes: every finding is tagged `product`, `test`, `vendor` or `docs` from its path relative to the scanned path (`_test.go`, `test/`, `tests/`, `__tests__/`, `spec/`, `testdata/`, `fixtures/`, `src/test/`, `*.test.ts`, `*.spec.ts` are `test`; `third_party/` and `node_modules/` are `vendor`; `docs/`, `examples/` and `*.md` are `docs`). Tagged findings are still reported (text `path class:` line, SARIF `properties.pathClass`, CBOM property `pqcscope:path-class`), but only `product` findings trip `--fail-on` unless `--fail-on-include-nonproduct` is set. The full pattern list is in the README, section "Path classes".
 
-Exit codes: `0` success (including findings below the `--fail-on` threshold, or when `--fail-on` is unset); `2` when a finding meets or exceeds `--fail-on` (`info` never trips the gate; `critical` is above `high`); `1` for other errors (missing path, unknown flag or format, and similar). The Action's default `--fail-on high` is stricter than the CLI default.
+Exit codes: `0` success (including findings below the `--fail-on` threshold, or when `--fail-on` is `none` or unset); `2` when a finding meets or exceeds `--fail-on` (`info` never trips the gate; `critical` is above `high`); `1` for other errors (missing path, unknown flag or format, and similar). The report is written before the gate is checked, so a scan that exits `2` still leaves its report. The Action's default `--fail-on high` is stricter than the CLI default.
 
 ### SARIF
 
@@ -183,7 +221,7 @@ The document is SARIF 2.1.0 (`version`, `$schema`). Read `runs[0].results[]`:
 - `ruleId` — built-in rule id (also listed under `runs[0].tool.driver.rules[].id`)
 - `level` — `error` (severity `high` or `critical`), `warning` (`low` or `medium`), `note` (`info`)
 - `message.text`
-- `locations[].physicalLocation.artifactLocation.uri`, `region.startLine` / `startColumn`, and `region.snippet.text`
+- `locations[].physicalLocation.artifactLocation.uri`, `region.startLine` / `startColumn`, and `region.snippet.text`. The `uri` is relative to the root of the Git repository around the scanned path, which is how GitHub code scanning reads it: a scan of `services` reports `services/api/keys.go`. Outside a repository it is relative to the scanned path. The text report and the CBOM always use the scanned path.
 - `properties` (when a detector classified an algorithm): `algorithm`, `api`, `verdict`, `category`, `oid`
 
 Rule-level `properties` also include `severity`, `priority`, `primitive`, `quantum`, `oid`, and `remediation`.
@@ -212,11 +250,12 @@ On `main` today:
 
 - **Rust, Go, Java** — tree-sitter detectors when built with cgo. Java also always runs a pure-Go lexer; the two are merged and deduped. Rust also parses `Cargo.toml` / `Cargo.lock` (no cgo required for those checks). `go.mod` is checked (`go` below 1.24, `godebug tlsmlkem=0`).
 - **config** — detector for TLS/SSH settings that disable or omit hybrid PQ key exchange (nginx, OpenSSL, HAProxy, Apache, Go `tls.Config`, Java `jdk.tls.namedGroups`, OpenSSH `KexAlgorithms`). Selected with `--lang config`, including in Go and Java sources.
-- **Python, on `main`** — no tree-sitter detector and no lockfile parsers. `.py` files are scanned with the YAML substring fallback (currently `python-rsa-generate-private-key`, which matches `rsa.generate_private_key`). That fallback can also match comments.
-- **Python, not merged yet** — tree-sitter detection plus `requirements.txt` / `Pipfile.lock` / `poetry.lock` lives on branch [`feat/python-treesitter`](https://github.com/radumarias/pqcscope/tree/feat/python-treesitter) and is not on `main`.
-- **Node, on `main`** — YAML substring fallback only (`node-rsa-generate-keypair`, `node-jwt-rs256`). No tree-sitter detector.
+- **Python** — tree-sitter detector when built with cgo. It resolves import aliases and reports only calls that resolve to a known crypto API (PyCA cryptography, pycryptodome, `rsa`, `ecdsa`, PyNaCl, paramiko, PyJWT, python-jose, jwcrypto). `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list (no cgo required). Without cgo, `.py` files fall back to the YAML rule `python-rsa-generate-private-key`, run over a view of the file without comments and docstrings.
+- **Node / TypeScript** — tree-sitter detector when built with cgo, for `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs` and `.cjs`. It covers `node:crypto`, WebCrypto and common libraries (node-forge, jsonwebtoken, jose, elliptic, node-rsa, crypto-js, tweetnacl, `@noble/curves`, jsrsasign), with no cross-file tracking yet. `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` and `package.json` are matched against a curated package list (no cgo required). Without cgo, the built-in Node YAML rules (`node-*`) run over a view of the file without comments.
 
-Planned: Node/TypeScript as the next full detector, then PHP, Kotlin, and Swift.
+Not covered yet: other lockfile formats (for example `pnpm-lock.yaml`), certificate inventory, and languages outside this list. The README describes each detector in detail.
+
+Planned: PHP, Kotlin, and Swift.
 
 ## 5. Recommended migration mapping
 

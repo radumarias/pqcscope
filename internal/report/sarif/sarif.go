@@ -5,6 +5,7 @@ package sarif
 
 import (
 	"encoding/json"
+	"path"
 	"strings"
 
 	"github.com/radumarias/pqcscope/internal/finding"
@@ -16,6 +17,11 @@ type Meta struct {
 	ToolName       string
 	ToolVersion    string
 	InformationURI string
+	// BaseDir is the scanned directory as a slash-separated path from the
+	// root of its repository. Render puts it in front of every result path,
+	// because GitHub code scanning reads a relative path from the repository
+	// root. Empty leaves the paths relative to the scanned directory.
+	BaseDir string
 }
 
 // Render encodes findings as SARIF 2.1.0.
@@ -73,7 +79,7 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 			Message:    text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
 			Locations: []location{{
 				PhysicalLocation: physicalLocation{
-					ArtifactLocation: artifactLocation{URI: f.File},
+					ArtifactLocation: artifactLocation{URI: path.Join(meta.BaseDir, f.File)},
 					Region: region{
 						StartLine:   f.Line,
 						StartColumn: f.Column,
@@ -147,12 +153,15 @@ type driver struct {
 	Rules          []sarifRule `json:"rules,omitempty"`
 }
 
+// Optional text objects use omitzero, not omitempty: omitempty never drops a
+// struct, and the SARIF schema requires "text" in fullDescription and help, so
+// an empty object makes the file invalid.
 type sarifRule struct {
 	ID               string         `json:"id"`
 	Name             string         `json:"name,omitempty"`
 	ShortDescription text           `json:"shortDescription"`
-	FullDescription  text           `json:"fullDescription,omitempty"`
-	Help             text           `json:"help,omitempty"`
+	FullDescription  text           `json:"fullDescription,omitzero"`
+	Help             text           `json:"help,omitzero"`
 	Properties       map[string]any `json:"properties,omitempty"`
 }
 
@@ -182,7 +191,7 @@ type artifactLocation struct {
 type region struct {
 	StartLine   int  `json:"startLine,omitempty"`
 	StartColumn int  `json:"startColumn,omitempty"`
-	Snippet     text `json:"snippet,omitempty"`
+	Snippet     text `json:"snippet,omitzero"`
 }
 
 type text struct {

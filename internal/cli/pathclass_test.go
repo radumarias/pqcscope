@@ -204,7 +204,7 @@ func TestNodeFindingsGetPathClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := classLines(t, out)
-	want := "web/app.js product\nweb/app.spec.ts test\nweb/app.test.ts test\n"
+	want := "testdata/pathtags/web/app.js product\ntestdata/pathtags/web/app.spec.ts test\ntestdata/pathtags/web/app.test.ts test\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}

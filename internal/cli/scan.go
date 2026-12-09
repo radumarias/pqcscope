@@ -95,7 +95,7 @@ func newScanCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&format, "format", "text", "Output format: cbom, sarif, or text")
 	cmd.Flags().StringVar(&output, "output", "", "Write the report to this file (default: stdout)")
-	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit 2 if findings are at or above this severity (low, medium, high)")
+	cmd.Flags().StringVar(&failOn, "fail-on", "none", "Exit 2 if findings are at or above this severity (low, medium, high); none never exits 2")
 	cmd.Flags().BoolVar(&failOnIncludeNonProduct, "fail-on-include-nonproduct", false, "Also let findings in test, vendor and docs paths trip --fail-on (default: only product paths do)")
 	cmd.Flags().StringArrayVar(&pathClasses, "path-class", nil, "Override the path class: glob=class, class is product, test, vendor or docs (repeatable; first match wins), e.g. 'integration/**=test'")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
@@ -130,9 +130,50 @@ func render(format, root string, findings []finding.Finding) ([]byte, error) {
 	case "cbom":
 		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root}, findings)
 	case "sarif":
-		return sarif.Render(sarif.Meta{ToolName: "pqcscope", ToolVersion: version.Version, InformationURI: "https://github.com/radumarias/pqcscope"}, findings)
+		return sarif.Render(sarif.Meta{
+			ToolName:       "pqcscope",
+			ToolVersion:    version.Version,
+			InformationURI: "https://github.com/radumarias/pqcscope",
+			BaseDir:        repoRelativeDir(root),
+		}, findings)
 	default:
 		return nil, fmt.Errorf("unknown --format %q (want cbom, sarif, or text)", format)
+	}
+}
+
+// repoRelativeDir returns the directory that finding paths are relative to
+// (target, or its parent when target is a file) as a slash-separated path from
+// the root of the Git work tree around it. It returns "" when that directory is
+// the root of the work tree, or is in no work tree.
+func repoRelativeDir(target string) string {
+	dir, err := filepath.Abs(target)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return ""
+	}
+	if !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	// Git stores a file under its real path, so a symlinked directory on the
+	// way to the scanned path must not end up in the prefix.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	for top := dir; ; top = filepath.Dir(top) {
+		// .git is a directory in a clone, and a file in a worktree or a submodule.
+		if _, err := os.Lstat(filepath.Join(top, ".git")); err == nil {
+			rel, err := filepath.Rel(top, dir)
+			if err != nil || rel == "." {
+				return ""
+			}
+			return filepath.ToSlash(rel)
+		}
+		if top == filepath.Dir(top) {
+			return ""
+		}
 	}
 }
 
