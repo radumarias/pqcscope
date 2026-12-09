@@ -34,6 +34,11 @@ type Finding struct {
 	// PathClass is the class of File: product, test, vendor or docs (see
 	// internal/pathclass). Empty is treated as product.
 	PathClass string
+
+	// ID is the stable finding ID set by AssignIDs: the same finding gets the
+	// same ID across runs, and the ID does not change when unrelated code
+	// moves it to another line. Empty until AssignIDs has run.
+	ID string
 }
 
 // IsProduct reports whether the finding is in a product path. An unset

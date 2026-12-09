@@ -111,6 +111,17 @@ pqcscope scan . --fail-on high --fail-on-include-nonproduct
 
 Where the class is recorded: the text report adds a `path class:` line to every non-product finding; SARIF results carry `properties.pathClass`; CBOM components carry the property `pqcscope:path-class`. Severity, SARIF `level` and the finding itself are unchanged.
 
+### Stable finding IDs
+
+Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the planned pull-request ratchet (report only new findings) and waivers (suppress a specific finding) are keyed on.
+
+- **Where it appears:** SARIF `results[].partialFingerprints["pqcscopeFindingId/v1"]` (the key GitHub code scanning uses to match alerts across runs), an `id:` line in the text report, and the CBOM component property `pqcscope:finding-id`.
+- **What is hashed** (SHA-256, first 16 hex digits): the scheme version, the rule ID, the repository-relative path, the algorithm, the API, the library, the matched line with whitespace collapsed, and an occurrence index.
+- **What is not hashed:** line and column, severity, message, confidence, path class and the `--path-class` / `--fail-on` options. Moving code within a file, reformatting whitespace, or changing severity or the path class does not change the ID. Editing the matched line, changing its rule or algorithm, or moving the file does.
+- **Paths:** forward slashes, relative to the Git work tree root (the same path as the SARIF `uri`), so scanning `.`, `services/api`, or one file in it yields the same ID. Outside a Git work tree the path is relative to the scanned path.
+- **Duplicates:** findings that agree on everything above (the same line twice in a file) get occurrence indexes 0, 1, 2, ... in line order, so they have distinct IDs. Adding another identical finding above them renumbers the later ones; this is the one case where an ID changes without its finding changing.
+- **Versioning:** the `/v1` suffix of the key is the scheme version. A change to what is hashed will use a new key (`/v2`) rather than silently reusing `/v1`.
+
 ### Tree-sitter layer (Rust, Go, Java, Python, Node)
 
 `pqcscope scan --lang rust|go|java|python|node <path>` (and the default scan) parses those languages with the official tree-sitter grammars. Findings use the same verdict, category, severity and OID scheme as the Java catalog, including the ECDSA P-256 escalation and the X25519 hybrid recommendation. `go.mod` (`go` below 1.24, `godebug tlsmlkem=0`) and `Cargo.toml` (quantum-vulnerable crates, rustls with only the ring provider) are checked as well.

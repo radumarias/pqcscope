@@ -222,6 +222,7 @@ The document is SARIF 2.1.0 (`version`, `$schema`). Read `runs[0].results[]`:
 - `level` — `error` (severity `high` or `critical`), `warning` (`low` or `medium`), `note` (`info`)
 - `message.text`
 - `locations[].physicalLocation.artifactLocation.uri`, `region.startLine` / `startColumn`, and `region.snippet.text`. The `uri` is relative to the root of the Git repository around the scanned path, which is how GitHub code scanning reads it: a scan of `services` reports `services/api/keys.go`. Outside a repository it is relative to the scanned path. The text report and the CBOM always use the scanned path.
+- `partialFingerprints["pqcscopeFindingId/v1"]` — the stable finding ID (16 hex digits). The same finding gets the same ID across runs and when unrelated code moves it to another line. See the README, section "Stable finding IDs"
 - `properties` (when a detector classified an algorithm): `algorithm`, `api`, `verdict`, `category`, `oid`
 
 Rule-level `properties` also include `severity`, `priority`, `primitive`, `quantum`, `oid`, and `remediation`.

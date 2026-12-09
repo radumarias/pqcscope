@@ -64,6 +64,9 @@ func Render(findings []finding.Finding) []byte {
 		}
 		fmt.Fprintf(&b, "%d. [%s] %s\n", i+1, strings.ToUpper(f.Severity), title)
 		fmt.Fprintf(&b, "   %s:%d\n", f.File, f.Line)
+		if f.ID != "" {
+			fmt.Fprintf(&b, "   id: %s\n", f.ID)
+		}
 		if !f.IsProduct() {
 			fmt.Fprintf(&b, "   path class: %s (does not trip --fail-on unless --fail-on-include-nonproduct)\n", f.PathClass)
 		}

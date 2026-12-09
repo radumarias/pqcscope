@@ -187,3 +187,26 @@ func TestRenderSARIFPathClass(t *testing.T) {
 		t.Fatalf("levels: %s %s", res[0].Level, res[1].Level)
 	}
 }
+
+func TestRenderSARIFPartialFingerprints(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{
+		{RuleID: "r", File: "a.go", Line: 1, Severity: "high", ID: "0123456789abcdef"},
+		{RuleID: "r", File: "b.go", Line: 1, Severity: "high"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	results := doc["runs"].([]any)[0].(map[string]any)["results"].([]any)
+	fp, ok := results[0].(map[string]any)["partialFingerprints"].(map[string]any)
+	if !ok || fp["pqcscopeFindingId/v1"] != "0123456789abcdef" || len(fp) != 1 {
+		t.Fatalf("partialFingerprints: %v", results[0])
+	}
+	if _, ok := results[1].(map[string]any)["partialFingerprints"]; ok {
+		t.Fatalf("a finding without an ID must not carry partialFingerprints: %v", results[1])
+	}
+}

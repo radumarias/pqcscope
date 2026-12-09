@@ -93,3 +93,14 @@ func TestRenderPathClassProperty(t *testing.T) {
 		t.Fatalf("unclassified finding must not carry path-class: %+v", doc.Components[1].Properties)
 	}
 }
+
+func TestRenderFindingIDProperty(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{{RuleID: "a", File: "a.go", OID: "1.2.3", ID: "0123456789abcdef"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"name": "pqcscope:finding-id"`) || !strings.Contains(string(body), `"value": "0123456789abcdef"`) {
+		t.Fatalf("missing finding-id property:\n%s", body)
+	}
+}

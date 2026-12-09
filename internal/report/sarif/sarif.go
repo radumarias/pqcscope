@@ -72,11 +72,16 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 			}
 			props["pathClass"] = f.PathClass
 		}
+		var fingerprints map[string]string
+		if f.ID != "" {
+			fingerprints = map[string]string{finding.SARIFFingerprintKey: f.ID}
+		}
 		results = append(results, sarifResult{
-			Properties: props,
-			RuleID:     f.RuleID,
-			Level:      sarifLevel(f.Severity),
-			Message:    text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
+			Properties:          props,
+			PartialFingerprints: fingerprints,
+			RuleID:              f.RuleID,
+			Level:               sarifLevel(f.Severity),
+			Message:             text{Text: firstNonEmpty(f.Message, f.Title, f.RuleID)},
 			Locations: []location{{
 				PhysicalLocation: physicalLocation{
 					ArtifactLocation: artifactLocation{URI: path.Join(meta.BaseDir, f.File)},
@@ -170,6 +175,10 @@ type sarifResult struct {
 	Level     string     `json:"level"`
 	Message   text       `json:"message"`
 	Locations []location `json:"locations,omitempty"`
+	// PartialFingerprints carries the stable finding ID under
+	// finding.SARIFFingerprintKey. It lets code scanning, and later the
+	// ratchet and waivers, recognise the same finding across runs.
+	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
 	// Properties carries per-result algorithm, verdict and category when a
 	// detector classifies a specific algorithm.
 	Properties map[string]any `json:"properties,omitempty"`

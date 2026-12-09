@@ -65,6 +65,7 @@ func newScanCmd() *cobra.Command {
 				overrides = append(overrides, o)
 			}
 			pathclass.Classifier{Overrides: overrides}.Tag(result)
+			finding.AssignIDs(result, repoRelativeDir(args[0]))
 
 			body, err := render(format, args[0], result)
 			if err != nil {
