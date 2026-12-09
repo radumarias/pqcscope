@@ -33,7 +33,7 @@ func Parse(s string) (Level, error) {
 	case "critical", "crit":
 		return Critical, nil
 	default:
-		return Info, fmt.Errorf("unknown severity %q (want low, medium, or high)", s)
+		return Info, fmt.Errorf("unknown severity %q (want none, low, medium, or high)", s)
 	}
 }
 

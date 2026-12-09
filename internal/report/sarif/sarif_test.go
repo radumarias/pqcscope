@@ -47,3 +47,113 @@ func TestRenderSARIF(t *testing.T) {
 		t.Fatalf("startLine: %d", res.Locations[0].PhysicalLocation.Region.StartLine)
 	}
 }
+
+// textObjects are the SARIF properties that Render fills from a text value.
+// The SARIF 2.1.0 schema requires "text" in all of them except snippet, and
+// GitHub's SARIF upload rejects a document that fails the schema.
+var textObjects = map[string]bool{
+	"message":          true,
+	"shortDescription": true,
+	"fullDescription":  true,
+	"help":             true,
+	"snippet":          true,
+}
+
+// checkTextObjects fails for every text object under v that has no text.
+func checkTextObjects(t *testing.T, where string, v any) {
+	t.Helper()
+	switch v := v.(type) {
+	case map[string]any:
+		for key, child := range v {
+			at := where + "." + key
+			if textObjects[key] {
+				obj, _ := child.(map[string]any)
+				if s, _ := obj["text"].(string); s == "" {
+					t.Errorf("%s has no text: %v", at, child)
+				}
+			}
+			checkTextObjects(t, at, child)
+		}
+	case []any:
+		for _, child := range v {
+			checkTextObjects(t, where+"[]", child)
+		}
+	}
+}
+
+func TestRenderSARIFOmitsEmptyTextObjects(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{
+		// No title, message, citations or snippet.
+		{RuleID: "rust-cargo-dependency", File: "Cargo.toml", Line: 25, Severity: "high"},
+		{
+			RuleID:    "go-rsa-generate-key",
+			Title:     "RSA key generation",
+			Message:   "rsa.GenerateKey is quantum-vulnerable",
+			File:      "internal/foo.go",
+			Line:      15,
+			Severity:  "medium",
+			Snippet:   "return rsa.GenerateKey(rand.Reader, 2048)",
+			Citations: []string{"NIST IR 8547"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decode into generic values: the document struct cannot tell a missing
+	// object from an empty one.
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	checkTextObjects(t, "$", doc)
+
+	run := doc["runs"].([]any)[0].(map[string]any)
+	rules := run["tool"].(map[string]any)["driver"].(map[string]any)["rules"].([]any)
+	results := run["results"].([]any)
+	region := func(i int) map[string]any {
+		loc := results[i].(map[string]any)["locations"].([]any)[0].(map[string]any)
+		return loc["physicalLocation"].(map[string]any)["region"].(map[string]any)
+	}
+
+	bare := rules[0].(map[string]any)
+	if _, ok := bare["help"]; ok {
+		t.Errorf("rule without citations has help: %v", bare["help"])
+	}
+	if got := bare["fullDescription"].(map[string]any)["text"]; got != "rust-cargo-dependency" {
+		t.Errorf("fullDescription should fall back to the rule id, got %v", got)
+	}
+	if _, ok := region(0)["snippet"]; ok {
+		t.Errorf("result without a snippet has snippet: %v", region(0)["snippet"])
+	}
+
+	cited := rules[1].(map[string]any)
+	if got := cited["help"].(map[string]any)["text"]; got != "NIST IR 8547" {
+		t.Errorf("help text: %v", got)
+	}
+	if got := region(1)["snippet"].(map[string]any)["text"]; got != "return rsa.GenerateKey(rand.Reader, 2048)" {
+		t.Errorf("snippet text: %v", got)
+	}
+}
+
+func TestRenderSARIFBaseDir(t *testing.T) {
+	t.Parallel()
+	findings := []finding.Finding{{RuleID: "rust-weak-hash", File: "src/lib.rs", Line: 79, Severity: "high"}}
+	for base, want := range map[string]string{
+		"":            "src/lib.rs",
+		"crates/core": "crates/core/src/lib.rs",
+	} {
+		body, err := Render(Meta{BaseDir: base}, findings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc document
+		if err := json.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		got := doc.Runs[0].Results[0].Locations[0].PhysicalLocation.ArtifactLocation.URI
+		if got != want {
+			t.Errorf("BaseDir %q: uri %q, want %q", base, got, want)
+		}
+	}
+}

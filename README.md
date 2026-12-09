@@ -11,7 +11,7 @@ pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulne
 > Read https://github.com/radumarias/pqcscope/blob/main/AGENTS.md and follow it to add pqcscope to the current repository.
 >
 > 1. Add the pqcscope GitHub Action workflow from section 1 of that file as .github/workflows/pqcscope-scan.yml. Keep its pull_request, push and workflow_dispatch triggers, keep the workflow_dispatch inputs path (default ".") and fail-on (low, medium or high; default high), and keep the SARIF and CBOM steps, the SARIF upload and the permissions block. Change push.branches if the default branch is not main.
-> 2. Configure it for this repository's languages: check which languages and lockfiles the repo contains and compare them with section 4 of AGENTS.md. The Action has no language input and scans every supported language by default, so leave it that way unless only part of the repo should be scanned. In that case, set the default of the path input to that folder. Tell me which languages pqcscope will cover here and which ones it does not support yet.
+> 2. Configure it for this repository's languages: check which languages and lockfiles the repo contains and compare them with section 4 of AGENTS.md. The Action has no language input and scans every supported language by default, so leave it that way unless only part of the repo should be scanned. In that case, make that folder the default path as step 3 of section 1 describes. Tell me which languages pqcscope will cover here and which ones it does not support yet.
 > 3. Check that the workflow file is valid YAML: parse it with a YAML parser, and run actionlint as well if it is available. Fix any errors.
 > 4. Do not change other files and do not push or open a pull request unless I ask. When you finish, summarize the file you added and the languages it covers.
 > ```
@@ -77,7 +77,7 @@ pqcscope version
 | --- | --- |
 | `--format` | `cbom`, `sarif`, or `text` (default `text`) |
 | `--output` | Write the report to this file instead of stdout |
-| `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high` |
+| `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high`. Default `none`: never exit `2` |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
 
@@ -141,7 +141,7 @@ Lists that contain a hybrid group, `DEFAULT`, and commented-out lines are not fl
 One scan can emit:
 
 - a **CycloneDX 1.7** cryptographic bill of materials (CBOM) in which every algorithm component carries an OID
-- **SARIF 2.1.0** for GitHub code scanning annotations
+- **SARIF 2.1.0** for GitHub code scanning annotations, with paths relative to the root of the Git repository around the scanned path
 - a **human-readable** report with a prioritized fix list
 
 Key exchange / harvest-now-decrypt-later (HNDL) findings are ranked above signatures. Citations map to NIST IR 8547 (deprecated after 2030, disallowed after 2035), the EU PQC roadmap (start by the end of 2026, high-risk use cases by the end of 2030), and the DNSC civil-infrastructure guide (inventory by the end of 2026, high-risk by 2030, complete by 2035). Those citations are informational. NIS2 and DORA do not name a dated PQC deadline in operative text, and this tool will not claim that they do.
@@ -158,7 +158,9 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`), `format`, `output`, `rules-dir`, `go-version`.
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`. An empty `path` means `.` and an empty `fail-on` means `high`.
+
+The Action builds inside its own directory, so the calling repository needs no Go code, and it caches that build apart from the caller's Go caches. It leaves the Go it installs first on `PATH` for the rest of the job, so run it in its own job if other steps need a different Go.
 
 The full copy-paste workflow for another repository, with `pull_request`, `push` and `workflow_dispatch` triggers (inputs `path` and `fail-on`), SARIF and CBOM steps, the SARIF upload and the required permissions, is kept in one place: [AGENTS.md, section 1](AGENTS.md#1-add-the-github-action-to-a-target-repository).
 

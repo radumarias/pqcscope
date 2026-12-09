@@ -10,11 +10,13 @@ branding:
   color: purple
 inputs:
   path:
-    description: Path to scan
+    description: Path to scan, relative to the workspace. An empty value means "."
     required: false
     default: "."
   fail-on:
-    description: Fail the job (exit 2) on findings at or above this severity (low, medium, or high)
+    description: >-
+      Fail the step (exit 2) on findings at or above this severity: low, medium, or high.
+      "none" never fails on findings. An empty value means "high"
     required: false
     default: "high"
   format:
@@ -37,28 +39,97 @@ runs:
   using: composite
   steps:
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: ${{ inputs.go-version }}
-        cache-dependency-path: ${{ github.action_path }}/go.sum
+        # setup-go can only key its cache on files in the caller's workspace,
+        # and this build's go.sum is in the Action's directory. The steps below
+        # cache the build instead.
+        cache: false
+
+    - name: Key the Go cache
+      id: go-cache
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GOOS: ""
+        GOARCH: ""
+      run: |
+        # An earlier pqcscope step of this job already filled the directory.
+        if [ -d "$RUNNER_TEMP/pqcscope-go" ]; then
+          echo "warm=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # The key covers what decides the content of the cache: the Go version,
+        # the C compiler (the tree-sitter grammars are C) and the modules.
+        # $(go env CC) is not quoted, because CC can be a command with arguments.
+        key=$({
+          go env GOVERSION
+          $(go env CC) --version || true
+          cat "$ACTION_PATH/go.sum"
+        } | git hash-object --stdin)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Go cache
+      id: go-cache-restore
+      if: steps.go-cache.outputs.warm != 'true'
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ runner.temp }}/pqcscope-go
+        key: pqcscope-go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.key }}
 
     - name: Build pqcscope
       shell: bash
+      # The module and build caches are the build's own, apart from the Go
+      # caches of a caller that builds Go as well. -modcacherw keeps the module
+      # cache writable, so the runner can delete it with its temp directory.
+      # GOFLAGS and GOWORK are set, and GOOS and GOARCH are emptied, so that a
+      # caller's values for them cannot change this build: a job that
+      # cross-compiles still gets a scanner for the runner it is on.
       env:
+        ACTION_PATH: ${{ github.action_path }}
         CGO_ENABLED: "1"
+        GOCACHE: ${{ runner.temp }}/pqcscope-go/build
+        GOMODCACHE: ${{ runner.temp }}/pqcscope-go/mod
+        GOFLAGS: -modcacherw
+        GOWORK: "off"
+        GOOS: ""
+        GOARCH: ""
       run: |
         mkdir -p "$RUNNER_TEMP/pqcscope-bin"
-        go build -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" "${{ github.action_path }}/cmd/pqcscope"
+        # -C builds inside the Action's own module. The working directory is the
+        # caller's workspace, and Go would look for go.mod there.
+        go build -C "$ACTION_PATH" -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" ./cmd/pqcscope
+
+    # Saved here and not at the end of the job, where a scan that fails the
+    # gate would skip it.
+    - name: Save the Go cache
+      if: steps.go-cache.outputs.warm != 'true' && steps.go-cache-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ runner.temp }}/pqcscope-go
+        key: ${{ steps.go-cache-restore.outputs.cache-primary-key }}
 
     - name: Run pqcscope
       shell: bash
+      # The inputs reach the script as environment variables. Pasted into the
+      # script as text, a quote or "$(...)" in a value would run as shell code.
+      env:
+        PQCSCOPE_PATH: ${{ inputs.path }}
+        PQCSCOPE_FAIL_ON: ${{ inputs.fail-on }}
+        PQCSCOPE_FORMAT: ${{ inputs.format }}
+        PQCSCOPE_OUTPUT: ${{ inputs.output }}
+        PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
       run: |
-        extra=()
-        if [ -n "${{ inputs.rules-dir }}" ]; then
-          extra+=(--rules-dir "${{ inputs.rules-dir }}")
+        # A caller that fills an input from an empty expression, such as a
+        # workflow_dispatch input on a push event, sends an empty value and does
+        # not get the default declared above. Without the fallbacks here, an
+        # empty fail-on would switch the gate off; "none" is the value for that.
+        # A value of only spaces or a newline counts as empty.
+        fail_on="${PQCSCOPE_FAIL_ON//[[:space:]]/}"
+        args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "${fail_on:-high}")
+        if [ -n "$PQCSCOPE_RULES_DIR" ]; then
+          args+=(--rules-dir "$PQCSCOPE_RULES_DIR")
         fi
-        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${{ inputs.path }}" \
-          --format "${{ inputs.format }}" \
-          --output "${{ inputs.output }}" \
-          --fail-on "${{ inputs.fail-on }}" \
-          "${extra[@]}"
+        # "--" ends the flags, so a path that starts with "-" stays a path.
+        "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "${PQCSCOPE_PATH:-.}"
