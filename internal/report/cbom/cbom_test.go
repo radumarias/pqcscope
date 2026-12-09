@@ -64,3 +64,43 @@ func TestRenderRejectsMissingOID(t *testing.T) {
 		t.Fatal("expected error when OID is missing")
 	}
 }
+
+func TestRenderPathClassProperty(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{
+		{RuleID: "a", File: "a.go", OID: "1.2.3", PathClass: "test"},
+		{RuleID: "b", File: "b.go", OID: "1.2.3"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components []struct {
+			Properties []struct{ Name, Value string } `json:"properties"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Components) != 2 {
+		t.Fatalf("components: %d", len(doc.Components))
+	}
+	got := doc.Components[0].Properties
+	if len(got) != 1 || got[0].Name != "pqcscope:path-class" || got[0].Value != "test" {
+		t.Fatalf("properties: %+v", got)
+	}
+	if len(doc.Components[1].Properties) != 0 {
+		t.Fatalf("unclassified finding must not carry path-class: %+v", doc.Components[1].Properties)
+	}
+}
+
+func TestRenderFindingIDProperty(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{{RuleID: "a", File: "a.go", OID: "1.2.3", ID: "0123456789abcdef"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"name": "pqcscope:finding-id"`) || !strings.Contains(string(body), `"value": "0123456789abcdef"`) {
+		t.Fatalf("missing finding-id property:\n%s", body)
+	}
+}

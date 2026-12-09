@@ -42,6 +42,7 @@ The Action has no `lang` input; it always scans every language the CLI supports.
 | --- | --- | --- |
 | `path` | `.` | Path to scan, relative to the workspace. An empty value means `.` |
 | `fail-on` | `high` | Fail the step (CLI exit 2) on findings at or above `low`, `medium`, or `high`. `none` never fails on findings. An empty value means `high` |
+| `fail-on-include-nonproduct` | `false` | `true` lets findings in test, vendor and docs paths trip `fail-on` too |
 | `format` | `sarif` | `cbom`, `sarif`, or `text` |
 | `output` | `pqcscope.sarif` | Report file path |
 | `rules-dir` | _(empty)_ | Optional extra YAML rule packs |
@@ -202,10 +203,14 @@ Flags (from the CLI):
 | `--format` | `text` (default; also accepts `txt` or `md`), `sarif`, or `cbom` |
 | `--output` | Write the report to this file (default: stdout) |
 | `--fail-on` | Exit 2 on findings at or above `low`, `medium`, or `high`. Default `none`: no gate |
+| `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
+| `--path-class` | Override the path class: `glob=class` (class is `product`, `test`, `vendor` or `docs`), repeatable, first match wins |
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
 | `--rules-dir` | Additional YAML rule packs |
 
 Aliases such as `py`, `golang`, `rs`, `js`/`ts`, and `conf` are accepted. The CLI `--lang` help text currently omits `config`; `config` is valid and is documented in the README.
+
+Path classes: every finding is tagged `product`, `test`, `vendor` or `docs` from its path relative to the scanned path (`_test.go`, `test/`, `tests/`, `__tests__/`, `spec/`, `testdata/`, `fixtures/`, `src/test/`, `*.test.ts`, `*.spec.ts` are `test`; `third_party/` and `node_modules/` are `vendor`; `docs/`, `examples/` and `*.md` are `docs`). Tagged findings are still reported (text `path class:` line, SARIF `properties.pathClass`, CBOM property `pqcscope:path-class`), but only `product` findings trip `--fail-on` unless `--fail-on-include-nonproduct` is set. The full pattern list is in the README, section "Path classes".
 
 Exit codes: `0` success (including findings below the `--fail-on` threshold, or when `--fail-on` is `none` or unset); `2` when a finding meets or exceeds `--fail-on` (`info` never trips the gate; `critical` is above `high`); `1` for other errors (missing path, unknown flag or format, and similar). The report is written before the gate is checked, so a scan that exits `2` still leaves its report. The Action's default `--fail-on high` is stricter than the CLI default.
 
@@ -217,6 +222,7 @@ The document is SARIF 2.1.0 (`version`, `$schema`). Read `runs[0].results[]`:
 - `level` — `error` (severity `high` or `critical`), `warning` (`low` or `medium`), `note` (`info`)
 - `message.text`
 - `locations[].physicalLocation.artifactLocation.uri`, `region.startLine` / `startColumn`, and `region.snippet.text`. The `uri` is relative to the root of the Git repository around the scanned path, which is how GitHub code scanning reads it: a scan of `services` reports `services/api/keys.go`. Outside a repository it is relative to the scanned path. The text report and the CBOM always use the scanned path.
+- `partialFingerprints["pqcscopeFindingId/v1"]` — the stable finding ID (16 hex digits). The same finding gets the same ID across runs and when unrelated code moves it to another line. See the README, section "Stable finding IDs"
 - `properties` (when a detector classified an algorithm): `algorithm`, `api`, `verdict`, `category`, `oid`
 
 Rule-level `properties` also include `severity`, `priority`, `primitive`, `quantum`, `oid`, and `remediation`.

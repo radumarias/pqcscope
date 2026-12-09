@@ -78,8 +78,49 @@ pqcscope version
 | `--format` | `cbom`, `sarif`, or `text` (default `text`) |
 | `--output` | Write the report to this file instead of stdout |
 | `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high`. Default `none`: never exit `2` |
+| `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
+| `--path-class` | Override the path class: `glob=class`, class is `product`, `test`, `vendor` or `docs`; repeatable. See [Path classes](#path-classes-product-test-vendor-docs) |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
+
+### Path classes: product, test, vendor, docs
+
+Every finding is tagged with the class of its file path: `product`, `test`, `vendor` or `docs`. Tagged findings are still reported in every format. By default only `product` findings can trip `--fail-on`, so a test key or a vendored library does not break the build. Pass `--fail-on-include-nonproduct` to gate on all classes.
+
+The class comes from the path relative to the scanned path (so the checkout location never matters, and scanning `tests/` directly treats its contents as `product`; scan the repository root, or use `--path-class`). Matching is case-insensitive. When several classes apply the first of vendor, test, docs wins; everything else is `product`.
+
+| Class | Directory names (any depth) | File names |
+| --- | --- | --- |
+| `vendor` | `vendor`, `node_modules`, `third_party`, `third-party`, `thirdparty`, `bower_components` | |
+| `test` | `test`, `tests`, `__tests__`, `__mocks__`, `spec`, `specs`, `testdata`, `fixtures`, `__fixtures__`, `e2e` (so `src/test/java` is covered) | `*_test.go`, `*_test.py`, `test_*.py`, `conftest.py`, `*_test.rs`, `*Test.java`, `*Tests.java`, `*TestCase.java`, `*.test.{js,jsx,mjs,cjs,ts,tsx,mts,cts}`, `*.spec.{js,jsx,mjs,cjs,ts,tsx,mts,cts}` |
+| `docs` | `docs`, `doc`, `documentation`, `examples`, `example`, `samples`, `sample` | `*.md`, `*.mdx`, `*.rst`, `*.adoc` |
+| `product` | everything else | |
+
+`vendor/` and `node_modules/` are still skipped by the scanner walk, as before, so they only appear if you scan inside one or a path such as `third_party/` that is not skipped.
+
+Override or extend the built-in patterns with `--path-class glob=class` (repeatable, first match wins, evaluated before the built-ins). `*` matches within one path segment and `**` any number of segments. A glob without `/` matches a directory or file name at any depth; a glob with `/` is anchored at the scanned path; a trailing `/` means everything below.
+
+```bash
+# Treat integration/ as test code and generated code as vendor
+pqcscope scan . --fail-on high \
+  --path-class 'integration/**=test' --path-class '*.pb.go=vendor'
+
+# Gate on test, vendor and docs paths too
+pqcscope scan . --fail-on high --fail-on-include-nonproduct
+```
+
+Where the class is recorded: the text report adds a `path class:` line to every non-product finding; SARIF results carry `properties.pathClass`; CBOM components carry the property `pqcscope:path-class`. Severity, SARIF `level` and the finding itself are unchanged.
+
+### Stable finding IDs
+
+Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the planned pull-request ratchet (report only new findings) and waivers (suppress a specific finding) are keyed on.
+
+- **Where it appears:** SARIF `results[].partialFingerprints["pqcscopeFindingId/v1"]` (the key GitHub code scanning uses to match alerts across runs), an `id:` line in the text report, and the CBOM component property `pqcscope:finding-id`.
+- **What is hashed** (SHA-256, first 16 hex digits): the scheme version, the rule ID, the repository-relative path, the algorithm, the API, the library, the matched line with whitespace collapsed, and an occurrence index.
+- **What is not hashed:** line and column, severity, message, confidence, path class and the `--path-class` / `--fail-on` options. Moving code within a file, reformatting whitespace, or changing severity or the path class does not change the ID. Editing the matched line, changing its rule or algorithm, or moving the file does.
+- **Paths:** forward slashes, relative to the Git work tree root (the same path as the SARIF `uri`), so scanning `.`, `services/api`, or one file in it yields the same ID. Outside a Git work tree the path is relative to the scanned path.
+- **Duplicates:** findings that agree on everything above (the same line twice in a file) get occurrence indexes 0, 1, 2, ... in line order, so they have distinct IDs. Adding another identical finding above them renumbers the later ones; this is the one case where an ID changes without its finding changing.
+- **Versioning:** the `/v1` suffix of the key is the scheme version. A change to what is hashed will use a new key (`/v2`) rather than silently reusing `/v1`.
 
 ### Tree-sitter layer (Rust, Go, Java, Python, Node)
 
@@ -158,7 +199,7 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`. An empty `path` means `.` and an empty `fail-on` means `high`.
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`). An empty `path` means `.` and an empty `fail-on` means `high`.
 
 The Action builds inside its own directory, so the calling repository needs no Go code, and it caches that build apart from the caller's Go caches. It leaves the Go it installs first on `PATH` for the rest of the job, so run it in its own job if other steps need a different Go.
 

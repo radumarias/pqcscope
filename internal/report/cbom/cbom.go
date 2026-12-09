@@ -79,6 +79,12 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				props = append(props, property{Name: "pqcscope:api", Value: f.API})
 			}
 		}
+		if f.ID != "" {
+			props = append(props, property{Name: "pqcscope:finding-id", Value: f.ID})
+		}
+		if f.PathClass != "" {
+			props = append(props, property{Name: "pqcscope:path-class", Value: f.PathClass})
+		}
 		doc.Components = append(doc.Components, component{
 			Properties:  props,
 			Type:        "cryptographic-asset",

@@ -157,3 +157,56 @@ func TestRenderSARIFBaseDir(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderSARIFPathClass(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{
+		{RuleID: "r", File: "a.go", Line: 1, Severity: "high", PathClass: "product"},
+		{RuleID: "r", File: "a_test.go", Line: 1, Severity: "high", PathClass: "test", Algorithm: "RSA-2048", Verdict: "weak"},
+		{RuleID: "r", File: "old.go", Line: 1, Severity: "high"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc document
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	res := doc.Runs[0].Results
+	if res[0].Properties["pathClass"] != "product" {
+		t.Fatalf("product result properties: %v", res[0].Properties)
+	}
+	if res[1].Properties["pathClass"] != "test" || res[1].Properties["algorithm"] != "RSA-2048" {
+		t.Fatalf("test result properties: %v", res[1].Properties)
+	}
+	if _, ok := res[2].Properties["pathClass"]; ok {
+		t.Fatalf("unclassified finding must not carry pathClass: %v", res[2].Properties)
+	}
+	// Tagging never changes the SARIF level.
+	if res[0].Level != "error" || res[1].Level != "error" {
+		t.Fatalf("levels: %s %s", res[0].Level, res[1].Level)
+	}
+}
+
+func TestRenderSARIFPartialFingerprints(t *testing.T) {
+	t.Parallel()
+	body, err := Render(Meta{}, []finding.Finding{
+		{RuleID: "r", File: "a.go", Line: 1, Severity: "high", ID: "0123456789abcdef"},
+		{RuleID: "r", File: "b.go", Line: 1, Severity: "high"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatal(err)
+	}
+	results := doc["runs"].([]any)[0].(map[string]any)["results"].([]any)
+	fp, ok := results[0].(map[string]any)["partialFingerprints"].(map[string]any)
+	if !ok || fp["pqcscopeFindingId/v1"] != "0123456789abcdef" || len(fp) != 1 {
+		t.Fatalf("partialFingerprints: %v", results[0])
+	}
+	if _, ok := results[1].(map[string]any)["partialFingerprints"]; ok {
+		t.Fatalf("a finding without an ID must not carry partialFingerprints: %v", results[1])
+	}
+}

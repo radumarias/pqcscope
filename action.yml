@@ -19,6 +19,10 @@ inputs:
       "none" never fails on findings. An empty value means "high"
     required: false
     default: "high"
+  fail-on-include-nonproduct:
+    description: Let findings in test, vendor and docs paths trip fail-on too (true or false). Default false, so only product paths do
+    required: false
+    default: "false"
   format:
     description: Output format (cbom, sarif, or text)
     required: false
@@ -120,6 +124,7 @@ runs:
         PQCSCOPE_FORMAT: ${{ inputs.format }}
         PQCSCOPE_OUTPUT: ${{ inputs.output }}
         PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
+        PQCSCOPE_FAIL_ON_INCLUDE_NONPRODUCT: ${{ inputs.fail-on-include-nonproduct }}
       run: |
         # A caller that fills an input from an empty expression, such as a
         # workflow_dispatch input on a push event, sends an empty value and does
@@ -130,6 +135,16 @@ runs:
         args=(--format "$PQCSCOPE_FORMAT" --output "$PQCSCOPE_OUTPUT" --fail-on "${fail_on:-high}")
         if [ -n "$PQCSCOPE_RULES_DIR" ]; then
           args+=(--rules-dir "$PQCSCOPE_RULES_DIR")
+        fi
+        # Only "true" (any case, surrounding whitespace ignored) opts in; empty
+        # or anything else keeps the default, where test, vendor and docs paths
+        # do not trip the gate.
+        include_nonproduct="${PQCSCOPE_FAIL_ON_INCLUDE_NONPRODUCT//[[:space:]]/}"
+        # Lowercase with tr, not ${var,,}: macOS ships bash 3.2, which fails on
+        # that expansion with "bad substitution".
+        include_nonproduct="$(printf '%s' "$include_nonproduct" | tr '[:upper:]' '[:lower:]')"
+        if [ "$include_nonproduct" = "true" ]; then
+          args+=(--fail-on-include-nonproduct)
         fi
         # "--" ends the flags, so a path that starts with "-" stays a path.
         "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "${PQCSCOPE_PATH:-.}"
