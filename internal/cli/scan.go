@@ -10,18 +10,23 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/radumarias/pqcscope/internal/baseline"
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/pathclass"
 	"github.com/radumarias/pqcscope/internal/report/cbom"
 	"github.com/radumarias/pqcscope/internal/report/sarif"
+	"github.com/radumarias/pqcscope/internal/report/schema"
 	"github.com/radumarias/pqcscope/internal/report/text"
 	"github.com/radumarias/pqcscope/internal/rules"
 	"github.com/radumarias/pqcscope/internal/scan"
 	"github.com/radumarias/pqcscope/internal/severity"
 	"github.com/radumarias/pqcscope/internal/version"
+	"github.com/radumarias/pqcscope/internal/waiver"
 )
 
 func newScanCmd() *cobra.Command {
@@ -31,6 +36,9 @@ func newScanCmd() *cobra.Command {
 		failOn   string
 		rulesDir string
 		langs    []string
+		validate bool
+		basePath string
+		waivers  string
 
 		failOnIncludeNonProduct bool
 		pathClasses             []string
@@ -51,7 +59,8 @@ func newScanCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--lang: %w", err)
 			}
-			result, err := scan.DirWithOptions(args[0], loaded, scan.Options{Languages: selected})
+			cov := &coverage.Collector{}
+			result, err := scan.DirWithOptions(args[0], loaded, scan.Options{Languages: selected, Coverage: cov})
 			if err != nil {
 				return err
 			}
@@ -66,10 +75,35 @@ func newScanCmd() *cobra.Command {
 			}
 			pathclass.Classifier{Overrides: overrides}.Tag(result)
 			finding.AssignIDs(result, repoRelativeDir(args[0]))
+			if basePath != "" {
+				set, err := baseline.Load(basePath)
+				if err != nil {
+					return fmt.Errorf("--baseline: %w", err)
+				}
+				baseline.Apply(result, set)
+			}
+			if waivers != "" {
+				ws, err := waiver.Load(waivers)
+				if err != nil {
+					return fmt.Errorf("--waivers: %w", err)
+				}
+				res := waiver.Apply(result, ws, now())
+				for _, w := range res.Expired {
+					fmt.Fprintf(cmd.ErrOrStderr(), "pqcscope: warning: waiver %s expired on %s; the finding counts again (%s)\n", w.ID, w.Expires, w.Reason)
+				}
+				for _, w := range res.Unused {
+					fmt.Fprintf(cmd.ErrOrStderr(), "pqcscope: warning: waiver %s matches no finding; remove it if the finding was fixed\n", w.ID)
+				}
+			}
 
-			body, err := render(format, args[0], result)
+			body, err := render(format, args[0], result, cov.Entries())
 			if err != nil {
 				return err
+			}
+			if validate {
+				if err := validateReport(format, body); err != nil {
+					return err
+				}
 			}
 			if err := writeOutput(cmd.OutOrStdout(), output, body); err != nil {
 				return err
@@ -84,12 +118,21 @@ func newScanCmd() *cobra.Command {
 			}
 			// By default only product-path findings trip the gate; test, vendor
 			// and docs findings are still reported and tagged.
-			var keep func(finding.Finding) bool
-			if !failOnIncludeNonProduct {
-				keep = finding.Finding.IsProduct
+			// Waived findings and, with --baseline, findings already in the
+			// baseline never trip it: a pull request fails only on findings it
+			// introduces.
+			keep := func(f finding.Finding) bool {
+				if f.Waived || f.InBaseline() {
+					return false
+				}
+				return failOnIncludeNonProduct || f.IsProduct()
 			}
 			if finding.MaxSeverityWhere(result, keep) >= threshold && threshold > severity.Info {
-				return &ExitError{Code: 2, Message: fmt.Sprintf("findings at or above %s", strings.ToLower(failOn))}
+				what := "findings"
+				if basePath != "" {
+					what = "new findings (not in the baseline)"
+				}
+				return &ExitError{Code: 2, Message: fmt.Sprintf("%s at or above %s", what, strings.ToLower(failOn))}
 			}
 			return nil
 		},
@@ -100,9 +143,15 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&failOnIncludeNonProduct, "fail-on-include-nonproduct", false, "Also let findings in test, vendor and docs paths trip --fail-on (default: only product paths do)")
 	cmd.Flags().StringArrayVar(&pathClasses, "path-class", nil, "Override the path class: glob=class, class is product, test, vendor or docs (repeatable; first match wins), e.g. 'integration/**=test'")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
+	cmd.Flags().StringVar(&basePath, "baseline", "", "Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings whose ID is in it are marked unchanged and do not trip --fail-on")
+	cmd.Flags().BoolVar(&validate, "validate", false, "Check a cbom or sarif report against the embedded CycloneDX 1.7 / SARIF 2.1.0 JSON schemas before writing it; exit 1 if it does not conform")
+	cmd.Flags().StringVar(&waivers, "waivers", "", "YAML waiver file that accepts known findings by ID (id, reason, optional expires YYYY-MM-DD); waived findings are reported as waived and do not trip --fail-on")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
 	return cmd
 }
+
+// now is the clock used for waiver expiry; tests replace it.
+var now = time.Now
 
 var gitURLRe = regexp.MustCompile(`^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|git@[^:/\s]+:)`)
 
@@ -124,18 +173,19 @@ func checkScanTarget(target string) error {
 	return nil
 }
 
-func render(format, root string, findings []finding.Finding) ([]byte, error) {
+func render(format, root string, findings []finding.Finding, notAssessed []coverage.Entry) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "text", "txt", "md":
-		return text.Render(findings), nil
+		return text.RenderReport(findings, notAssessed), nil
 	case "cbom":
-		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root}, findings)
+		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root, NotAssessed: notAssessed}, findings)
 	case "sarif":
 		return sarif.Render(sarif.Meta{
 			ToolName:       "pqcscope",
 			ToolVersion:    version.Version,
 			InformationURI: "https://github.com/radumarias/pqcscope",
 			BaseDir:        repoRelativeDir(root),
+			NotAssessed:    notAssessed,
 		}, findings)
 	default:
 		return nil, fmt.Errorf("unknown --format %q (want cbom, sarif, or text)", format)
@@ -176,6 +226,18 @@ func repoRelativeDir(target string) string {
 			return ""
 		}
 	}
+}
+
+// validateReport checks a rendered cbom or sarif report against its vendored
+// JSON schema. Text output has no schema and always passes.
+func validateReport(format string, body []byte) error {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "cbom":
+		return schema.ValidateCBOM(body)
+	case "sarif":
+		return schema.ValidateSARIF(body)
+	}
+	return nil
 }
 
 func writeOutput(w io.Writer, path string, body []byte) error {

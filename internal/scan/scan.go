@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/rules"
 	configdetect "github.com/radumarias/pqcscope/internal/scan/config"
@@ -38,6 +39,10 @@ type Options struct {
 	// rust, config). Empty means every supported language. Use ParseLanguages to
 	// normalise user input.
 	Languages []string
+
+	// Coverage, when set, records what the scan could not assess (see
+	// internal/coverage). Nil records nothing.
+	Coverage *coverage.Collector
 
 	// pyIndex is the project symbol table for the Python detector, built
 	// by DirWithOptions (cgo builds only).
@@ -117,12 +122,14 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 	if !info.IsDir() {
 		if nodeDepFormat(root) != "" {
 			if !opts.wants("node") {
+				opts.Coverage.Add(coverage.NotSelected, "node", filepath.Base(root), notSelectedDetail)
 				return nil, nil
 			}
 			return nodeDepFindings(filepath.Dir(root), []string{root})
 		}
 		if pyDepFormat(root) != "" {
 			if !opts.wants("python") {
+				opts.Coverage.Add(coverage.NotSelected, "python", filepath.Base(root), notSelectedDetail)
 				return nil, nil
 			}
 			return pyDepFindings(filepath.Dir(root), []string{root})
@@ -152,13 +159,18 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		if err != nil {
 			return err
 		}
+		rel := relPath(root, path)
 		if d.IsDir() {
 			if _, skip := skipDirs[d.Name()]; skip {
+				if detail, report := skipDirDetail[d.Name()]; report {
+					opts.Coverage.Add(coverage.SkippedDirectory, d.Name(), rel, detail)
+				}
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
+			opts.Coverage.Add(coverage.Symlink, "symlink", rel, "symbolic links are not followed")
 			return nil
 		}
 		if isCargoLock(path) {
@@ -169,19 +181,35 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 				}
 				if ok {
 					locks = append(locks, lf)
+				} else {
+					noteUnreadable(opts.Coverage, path, rel, maxLockBytes)
 				}
+			} else {
+				opts.Coverage.Add(coverage.NotSelected, "rust", rel, notSelectedDetail)
 			}
 			return nil
 		}
 		if pyDepFormat(path) != "" {
 			if opts.wants("python") {
-				pyDeps = append(pyDeps, path)
+				if tooLarge(path, maxLockBytes) {
+					opts.Coverage.File(coverage.TooLarge, rel, 0, sizeDetail(maxLockBytes))
+				} else {
+					pyDeps = append(pyDeps, path)
+				}
+			} else {
+				opts.Coverage.Add(coverage.NotSelected, "python", rel, notSelectedDetail)
 			}
 			return nil
 		}
 		if nodeDepFormat(path) != "" {
 			if opts.wants("node") {
-				nodeDeps = append(nodeDeps, path)
+				if tooLarge(path, maxLockBytes) {
+					opts.Coverage.File(coverage.TooLarge, rel, 0, sizeDetail(maxLockBytes))
+				} else {
+					nodeDeps = append(nodeDeps, path)
+				}
+			} else {
+				opts.Coverage.Add(coverage.NotSelected, "node", rel, notSelectedDetail)
 			}
 			return nil
 		}
@@ -220,24 +248,48 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	// reads Go and Java sources, so it is selected by "config", not by the
 	// file's own language.
 	runConfig := opts.wants("config") && configdetect.Recognize(path)
+	rel := filepath.ToSlash(path)
+	if root != "" {
+		rel = relPath(root, path)
+	}
+	// A file of an unsupported language or format is listed even when the
+	// config detector reads it (a shell script with openssl -groups, a YAML
+	// lockfile): that detector only looks for TLS and SSH settings.
+	unsupported := false
+	if lang == "" && opts.Coverage != nil {
+		if reason, subject, detail, ok := coverage.Unsupported(path); ok {
+			opts.Coverage.Add(reason, subject, rel, detail)
+			unsupported = true
+		}
+	}
 	if !runLang && !runConfig {
+		switch {
+		case lang != "":
+			opts.Coverage.Add(coverage.NotSelected, lang, rel, notSelectedDetail)
+		case !unsupported && configdetect.Recognize(path):
+			opts.Coverage.Add(coverage.NotSelected, "config", rel, notSelectedDetail)
+		}
 		return nil, nil
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxFileBytes || bytes.IndexByte(body, 0) >= 0 {
+	if len(body) > maxFileBytes {
+		opts.Coverage.File(coverage.TooLarge, rel, 0, sizeDetail(maxFileBytes))
 		return nil, nil
 	}
-
-	rel := path
-	if root != "" {
-		if r, err := filepath.Rel(root, path); err == nil {
-			rel = r
+	if bytes.IndexByte(body, 0) >= 0 {
+		opts.Coverage.File(coverage.Binary, rel, 0, "contains NUL bytes; not read as source")
+		return nil, nil
+	}
+	if runLang && opts.Coverage != nil && !isManifest(path) {
+		if !treesitter.Available {
+			opts.Coverage.Add(coverage.DetectorDisabled, lang, rel, noCgoDetail(lang))
+		} else if line := treesitter.SyntaxErrorLine(lang, path, body); line > 0 {
+			opts.Coverage.File(coverage.ParseError, rel, line, "syntax error; code in the broken region may not be assessed")
 		}
 	}
-	rel = filepath.ToSlash(rel)
 
 	var out []finding.Finding
 	if runConfig {
@@ -350,6 +402,51 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		}
 	}
 	return out, nil
+}
+
+const notSelectedDetail = "left out by --lang"
+
+// skipDirDetail explains the skipped directories that are reported. .git and
+// .idea are skipped without a report: they hold no project source.
+var skipDirDetail = map[string]string{
+	"node_modules": "not walked; Node dependencies are checked from lockfiles",
+	"vendor":       "not walked; vendored code is not scanned",
+	"target":       "not walked (build output)",
+	"dist":         "not walked (build output)",
+	"build":        "not walked (build output)",
+}
+
+func relPath(root, path string) string {
+	if r, err := filepath.Rel(root, path); err == nil {
+		return filepath.ToSlash(r)
+	}
+	return filepath.ToSlash(path)
+}
+
+func sizeDetail(limit int) string {
+	return fmt.Sprintf("larger than %d MiB; not read", limit>>20)
+}
+
+func tooLarge(path string, limit int) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Size() > int64(limit)
+}
+
+// noteUnreadable records why readLock skipped a file: over the size limit,
+// or binary.
+func noteUnreadable(c *coverage.Collector, path, rel string, limit int) {
+	if tooLarge(path, limit) {
+		c.File(coverage.TooLarge, rel, 0, sizeDetail(limit))
+		return
+	}
+	c.File(coverage.Binary, rel, 0, "contains NUL bytes; not read")
+}
+
+func noCgoDetail(lang string) string {
+	if lang == "java" {
+		return "built without cgo: tree-sitter detector not compiled in; only the pure-Go Java lexer ran"
+	}
+	return "built without cgo: tree-sitter detector not compiled in; only the built-in YAML substring rules ran"
 }
 
 func languageFor(path string) string {

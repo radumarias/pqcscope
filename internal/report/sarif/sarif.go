@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/severity"
 )
@@ -22,6 +23,9 @@ type Meta struct {
 	// because GitHub code scanning reads a relative path from the repository
 	// root. Empty leaves the paths relative to the scanned directory.
 	BaseDir string
+	// NotAssessed is what the scan could not cover. It becomes
+	// invocations[0].toolExecutionNotifications and run properties.notAssessed.
+	NotAssessed []coverage.Entry
 }
 
 // Render encodes findings as SARIF 2.1.0.
@@ -76,7 +80,20 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		if f.ID != "" {
 			fingerprints = map[string]string{finding.SARIFFingerprintKey: f.ID}
 		}
+		var suppressions []suppression
+		if f.Waived {
+			suppressions = []suppression{{Kind: "external", Status: "accepted", Justification: f.WaiverReason}}
+			if props == nil {
+				props = map[string]any{}
+			}
+			props["waived"] = true
+			if f.WaiverExpires != "" {
+				props["waiverExpires"] = f.WaiverExpires
+			}
+		}
 		results = append(results, sarifResult{
+			BaselineState:       f.BaselineState,
+			Suppressions:        suppressions,
 			Properties:          props,
 			PartialFingerprints: fingerprints,
 			RuleID:              f.RuleID,
@@ -105,10 +122,50 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				InformationURI: meta.InformationURI,
 				Rules:          rules,
 			}},
-			Results: results,
+			Results:     results,
+			Invocations: invocations(meta),
+			Properties:  runProperties(meta),
 		}},
 	}
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+// invocations reports each "Not assessed" entry as a tool execution
+// notification (SARIF 2.1.0 section 3.58), the place SARIF has for files a
+// tool could not analyse. Per-file entries carry the file as a location.
+func invocations(meta Meta) []invocation {
+	if len(meta.NotAssessed) == 0 {
+		return nil
+	}
+	inv := invocation{ExecutionSuccessful: true}
+	for _, e := range meta.NotAssessed {
+		n := notification{
+			Level:      "note",
+			Message:    text{Text: coverage.Summary(e)},
+			Descriptor: &descriptorRef{ID: "pqcscope/not-assessed/" + string(e.Reason)},
+		}
+		if e.Reason == coverage.DetectorDisabled || e.Reason == coverage.ParseError {
+			n.Level = "warning"
+		}
+		if e.Path != "" {
+			loc := location{PhysicalLocation: physicalLocation{
+				ArtifactLocation: artifactLocation{URI: path.Join(meta.BaseDir, e.Path)},
+			}}
+			if e.Line > 0 {
+				loc.PhysicalLocation.Region = region{StartLine: e.Line}
+			}
+			n.Locations = []location{loc}
+		}
+		inv.ToolExecutionNotifications = append(inv.ToolExecutionNotifications, n)
+	}
+	return []invocation{inv}
+}
+
+func runProperties(meta Meta) map[string]any {
+	if len(meta.NotAssessed) == 0 {
+		return nil
+	}
+	return map[string]any{"notAssessed": meta.NotAssessed}
 }
 
 func sarifLevel(sev string) string {
@@ -143,8 +200,26 @@ type document struct {
 }
 
 type run struct {
-	Tool    tool          `json:"tool"`
-	Results []sarifResult `json:"results"`
+	Tool        tool           `json:"tool"`
+	Invocations []invocation   `json:"invocations,omitempty"`
+	Results     []sarifResult  `json:"results"`
+	Properties  map[string]any `json:"properties,omitempty"`
+}
+
+type invocation struct {
+	ExecutionSuccessful        bool           `json:"executionSuccessful"`
+	ToolExecutionNotifications []notification `json:"toolExecutionNotifications,omitempty"`
+}
+
+type notification struct {
+	Level      string         `json:"level"`
+	Message    text           `json:"message"`
+	Descriptor *descriptorRef `json:"descriptor,omitempty"`
+	Locations  []location     `json:"locations,omitempty"`
+}
+
+type descriptorRef struct {
+	ID string `json:"id"`
 }
 
 type tool struct {
@@ -179,9 +254,21 @@ type sarifResult struct {
 	// finding.SARIFFingerprintKey. It lets code scanning, and later the
 	// ratchet and waivers, recognise the same finding across runs.
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	// BaselineState is "new" or "unchanged" when the scan ran with
+	// --baseline (SARIF 2.1.0 section 3.27.24), and absent otherwise.
+	BaselineState string `json:"baselineState,omitempty"`
+	// Suppressions marks a finding accepted by a waiver file (SARIF 2.1.0
+	// section 3.27.23): kind "external", status "accepted", with the reason.
+	Suppressions []suppression `json:"suppressions,omitempty"`
 	// Properties carries per-result algorithm, verdict and category when a
 	// detector classifies a specific algorithm.
 	Properties map[string]any `json:"properties,omitempty"`
+}
+
+type suppression struct {
+	Kind          string `json:"kind"`
+	Status        string `json:"status,omitempty"`
+	Justification string `json:"justification,omitempty"`
 }
 
 type location struct {
@@ -190,7 +277,7 @@ type location struct {
 
 type physicalLocation struct {
 	ArtifactLocation artifactLocation `json:"artifactLocation"`
-	Region           region           `json:"region"`
+	Region           region           `json:"region,omitzero"`
 }
 
 type artifactLocation struct {

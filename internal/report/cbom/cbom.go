@@ -4,10 +4,12 @@
 package cbom
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"time"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 )
 
@@ -18,6 +20,10 @@ type Meta struct {
 	Target      string
 	Timestamp   time.Time
 	Serial      string
+	// NotAssessed is what the scan could not cover. Each entry becomes a
+	// metadata property "pqcscope:not-assessed" whose value is the entry as
+	// JSON; "pqcscope:not-assessed-count" holds the number of entries.
+	NotAssessed []coverage.Entry
 }
 
 // Render encodes findings as a CycloneDX 1.7 CBOM. Every algorithm component
@@ -30,7 +36,7 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		meta.Timestamp = time.Now().UTC()
 	}
 	if meta.Serial == "" {
-		meta.Serial = fmt.Sprintf("urn:uuid:pqcscope-%d", meta.Timestamp.UnixNano())
+		meta.Serial = newSerial()
 	}
 	doc := bom{
 		BOMFormat:    "CycloneDX",
@@ -53,6 +59,16 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				Name:   meta.Target,
 			},
 		},
+	}
+	if len(meta.NotAssessed) > 0 {
+		doc.Metadata.Properties = append(doc.Metadata.Properties, property{Name: "pqcscope:not-assessed-count", Value: fmt.Sprint(len(meta.NotAssessed))})
+		for _, e := range meta.NotAssessed {
+			v, err := json.Marshal(e)
+			if err != nil {
+				return nil, err
+			}
+			doc.Metadata.Properties = append(doc.Metadata.Properties, property{Name: "pqcscope:not-assessed", Value: string(v)})
+		}
 	}
 	for i, f := range findings {
 		if f.OID == "" {
@@ -85,6 +101,18 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		if f.PathClass != "" {
 			props = append(props, property{Name: "pqcscope:path-class", Value: f.PathClass})
 		}
+		if f.BaselineState != "" {
+			props = append(props, property{Name: "pqcscope:baseline-state", Value: f.BaselineState})
+		}
+		if f.Waived {
+			props = append(props,
+				property{Name: "pqcscope:waived", Value: "true"},
+				property{Name: "pqcscope:waiver-reason", Value: f.WaiverReason},
+			)
+			if f.WaiverExpires != "" {
+				props = append(props, property{Name: "pqcscope:waiver-expires", Value: f.WaiverExpires})
+			}
+		}
 		doc.Components = append(doc.Components, component{
 			Properties:  props,
 			Type:        "cryptographic-asset",
@@ -103,6 +131,18 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		})
 	}
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+// newSerial returns a random RFC 4122 version 4 UUID URN, the form the
+// CycloneDX schema requires for serialNumber.
+func newSerial() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err) // crypto/rand does not fail on supported platforms
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 func primitiveFor(p string) string {
@@ -132,6 +172,8 @@ type metadata struct {
 	Timestamp string    `json:"timestamp"`
 	Tools     tools     `json:"tools"`
 	Component component `json:"component"`
+	// Properties carries the "Not assessed" list (pqcscope:not-assessed).
+	Properties []property `json:"properties,omitempty"`
 }
 
 type tools struct {
