@@ -88,6 +88,15 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		if f.BaselineState != "" {
 			props = append(props, property{Name: "pqcscope:baseline-state", Value: f.BaselineState})
 		}
+		if f.Waived {
+			props = append(props,
+				property{Name: "pqcscope:waived", Value: "true"},
+				property{Name: "pqcscope:waiver-reason", Value: f.WaiverReason},
+			)
+			if f.WaiverExpires != "" {
+				props = append(props, property{Name: "pqcscope:waiver-expires", Value: f.WaiverExpires})
+			}
+		}
 		doc.Components = append(doc.Components, component{
 			Properties:  props,
 			Type:        "cryptographic-asset",

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/radumarias/pqcscope/internal/scan"
 	"github.com/radumarias/pqcscope/internal/severity"
 	"github.com/radumarias/pqcscope/internal/version"
+	"github.com/radumarias/pqcscope/internal/waiver"
 )
 
 func newScanCmd() *cobra.Command {
@@ -33,6 +35,7 @@ func newScanCmd() *cobra.Command {
 		rulesDir string
 		langs    []string
 		basePath string
+		waivers  string
 
 		failOnIncludeNonProduct bool
 		pathClasses             []string
@@ -75,6 +78,19 @@ func newScanCmd() *cobra.Command {
 				}
 				baseline.Apply(result, set)
 			}
+			if waivers != "" {
+				ws, err := waiver.Load(waivers)
+				if err != nil {
+					return fmt.Errorf("--waivers: %w", err)
+				}
+				res := waiver.Apply(result, ws, now())
+				for _, w := range res.Expired {
+					fmt.Fprintf(cmd.ErrOrStderr(), "pqcscope: warning: waiver %s expired on %s; the finding counts again (%s)\n", w.ID, w.Expires, w.Reason)
+				}
+				for _, w := range res.Unused {
+					fmt.Fprintf(cmd.ErrOrStderr(), "pqcscope: warning: waiver %s matches no finding; remove it if the finding was fixed\n", w.ID)
+				}
+			}
 
 			body, err := render(format, args[0], result)
 			if err != nil {
@@ -93,10 +109,11 @@ func newScanCmd() *cobra.Command {
 			}
 			// By default only product-path findings trip the gate; test, vendor
 			// and docs findings are still reported and tagged.
-			// With --baseline, findings already in the baseline do not trip it
-			// either: a pull request fails only on findings it introduces.
+			// Waived findings and, with --baseline, findings already in the
+			// baseline never trip it: a pull request fails only on findings it
+			// introduces.
 			keep := func(f finding.Finding) bool {
-				if f.InBaseline() {
+				if f.Waived || f.InBaseline() {
 					return false
 				}
 				return failOnIncludeNonProduct || f.IsProduct()
@@ -118,9 +135,13 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&pathClasses, "path-class", nil, "Override the path class: glob=class, class is product, test, vendor or docs (repeatable; first match wins), e.g. 'integration/**=test'")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&basePath, "baseline", "", "Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings whose ID is in it are marked unchanged and do not trip --fail-on")
+	cmd.Flags().StringVar(&waivers, "waivers", "", "YAML waiver file that accepts known findings by ID (id, reason, optional expires YYYY-MM-DD); waived findings are reported as waived and do not trip --fail-on")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
 	return cmd
 }
+
+// now is the clock used for waiver expiry; tests replace it.
+var now = time.Now
 
 var gitURLRe = regexp.MustCompile(`^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|git@[^:/\s]+:)`)
 

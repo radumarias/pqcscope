@@ -81,6 +81,7 @@ pqcscope version
 | `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
 | `--path-class` | Override the path class: `glob=class`, class is `product`, `test`, `vendor` or `docs`; repeatable. See [Path classes](#path-classes-product-test-vendor-docs) |
 | `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text); findings already in it do not trip `--fail-on`. See [Pull-request ratchet](#pull-request-ratchet---baseline) |
+| `--waivers` | YAML waiver file: accept known findings by ID, with a reason and optional expiry; waived findings do not trip `--fail-on`. See [Waivers](#waivers---waivers) |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
 
@@ -114,7 +115,7 @@ Where the class is recorded: the text report adds a `path class:` line to every 
 
 ### Stable finding IDs
 
-Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and the planned waivers (suppress a specific finding) are keyed on.
+Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and [waivers](#waivers---waivers) (accept a specific finding) are keyed on.
 
 - **Where it appears:** SARIF `results[].partialFingerprints["pqcscopeFindingId/v1"]` (the key GitHub code scanning uses to match alerts across runs), an `id:` line in the text report, and the CBOM component property `pqcscope:finding-id`.
 - **What is hashed** (SHA-256, first 16 hex digits): the scheme version, the rule ID, the repository-relative path, the algorithm, the API, the library, the matched line with whitespace collapsed, and an occurrence index.
@@ -141,6 +142,29 @@ pqcscope scan . --fail-on high --baseline base.sarif
 - **Without `--baseline`** nothing is marked and the gate is unchanged.
 
 The GitHub Action takes `baseline` (a report file) or `baseline-ref` (a commit to scan as the baseline in a temporary git worktree). See [AGENTS.md, section 1](AGENTS.md#pull-request-ratchet) for a workflow.
+### Waivers (--waivers)
+
+A waiver accepts one known finding by its [stable ID](#stable-finding-ids), with a reason and an optional expiry date. Waived findings are still reported, marked as waived, but never trip `--fail-on`.
+
+```yaml
+# .pqcscope-waivers.yml
+waivers:
+  - id: 3f9c2a41b7d05e88          # SARIF partialFingerprints["pqcscopeFindingId/v1"], text "id:", CBOM pqcscope:finding-id
+    reason: Legacy RSA-2048 in the export tool; replacement tracked in PQC-12
+    expires: 2027-06-30          # optional, YYYY-MM-DD; applies through that day (UTC)
+  - id: 0a1b2c3d4e5f6a7b
+    reason: Interop test vector, not used in production
+```
+
+```bash
+pqcscope scan . --fail-on high --waivers .pqcscope-waivers.yml
+```
+
+- **Validation:** `id` must be 16 lowercase hex digits, `reason` is required, `expires` must be a date, an ID may appear once, and unknown keys are rejected (so a typo such as `expire:` cannot make a waiver permanent). An invalid file is an error (exit 1).
+- **Expiry:** after its `expires` day the waiver no longer applies; the finding counts again and pqcscope prints a warning on stderr.
+- **Stale waivers:** a waiver that matches no finding (the code was fixed, or the matched line changed and with it the ID) gets a warning on stderr, so the file can be cleaned up.
+- **Marking:** SARIF results get `suppressions: [{"kind": "external", "status": "accepted", "justification": <reason>}]` plus `properties.waived` and `properties.waiverExpires`; CBOM components get `pqcscope:waived`, `pqcscope:waiver-reason` and `pqcscope:waiver-expires`; the text report adds a `waived: <reason>` line per finding and a `(N waived)` count.
+- The waiver file is opt-in: without `--waivers` nothing is read or marked. The GitHub Action takes it as the `waivers` input.
 
 ### Tree-sitter layer (Rust, Go, Java, Python, Node)
 
@@ -219,7 +243,7 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), `waivers` (a waiver file), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
 
 The Action builds inside its own directory, so the calling repository needs no Go code, and it caches that build apart from the caller's Go caches. It leaves the Go it installs first on `PATH` for the rest of the job, so run it in its own job if other steps need a different Go.
 

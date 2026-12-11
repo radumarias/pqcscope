@@ -122,13 +122,34 @@ jobs:
           grep -q 'baseline: unchanged' reports/ratchet-file.txt
           if grep -q 'baseline: new' reports/ratchet-file.txt; then exit 1; fi
 
+      # Waivers: accept every fixture finding by ID, then even fail-on low passes
+      # and every result carries an accepted suppression.
+      - name: Write a waiver file for the fixtures
+        run: |
+          jq -r '"waivers:", (.runs[0].results[].partialFingerprints["pqcscopeFindingId/v1"]
+            | "  - id: \(.)\n    reason: CI fixture\n    expires: 2999-12-31")' reports/pqcscope.sarif > reports/waivers.yml
+          head -4 reports/waivers.yml
+
+      - name: Scan the fixtures with waivers
+        uses: ./pqcscope
+        with:
+          path: pqcscope/testdata/fixtures
+          format: sarif
+          output: reports/waived.sarif
+          fail-on: low
+          waivers: reports/waivers.yml
+
+      - name: Check the waived report
+        run: |
+          jq -e '[.runs[0].results[].suppressions[0].status] | length > 0 and all(. == "accepted")' reports/waived.sarif
+
       # GitHub's upload-sarif action rejects a file that fails this schema.
       - name: Validate the SARIF against the 2.1.0 schema
         if: runner.os == 'Linux'
         run: >-
           pipx run check-jsonschema==0.40.0
           --schemafile https://json.schemastore.org/sarif-2.1.0.json
-          reports/pqcscope.sarif
+          reports/pqcscope.sarif reports/waived.sarif
 
   test-nocgo:
     name: test (ubuntu, CGO_ENABLED=0)
