@@ -229,6 +229,7 @@ Flags (from the CLI):
 | `--path-class` | Override the path class: `glob=class` (class is `product`, `test`, `vendor` or `docs`), repeatable, first match wins |
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
 | `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings already in it are marked `unchanged` and do not trip `--fail-on` |
+| `--validate` | Check a `cbom` or `sarif` report against the embedded CycloneDX 1.7 / SARIF 2.1.0 schemas before writing it (offline); exit `1` if it does not conform |
 | `--rules-dir` | Additional YAML rule packs |
 
 Aliases such as `py`, `golang`, `rs`, `js`/`ts`, and `conf` are accepted. The CLI `--lang` help text currently omits `config`; `config` is valid and is documented in the README.

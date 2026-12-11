@@ -81,6 +81,7 @@ pqcscope version
 | `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
 | `--path-class` | Override the path class: `glob=class`, class is `product`, `test`, `vendor` or `docs`; repeatable. See [Path classes](#path-classes-product-test-vendor-docs) |
 | `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text); findings already in it do not trip `--fail-on`. See [Pull-request ratchet](#pull-request-ratchet---baseline) |
+| `--validate` | Check a `cbom` or `sarif` report against the embedded CycloneDX 1.7 / SARIF 2.1.0 JSON schemas before writing it; exit `1` if it does not conform |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
 
@@ -208,6 +209,8 @@ One scan can emit:
 Key exchange / harvest-now-decrypt-later (HNDL) findings are ranked above signatures. Citations map to NIST IR 8547 (deprecated after 2030, disallowed after 2035), the EU PQC roadmap (start by the end of 2026, high-risk use cases by the end of 2030), and the DNSC civil-infrastructure guide (inventory by the end of 2026, high-risk by 2030, complete by 2035). Those citations are informational. NIS2 and DORA do not name a dated PQC deadline in operative text, and this tool will not claim that they do.
 
 Private-key material is never written into reports.
+
+The official CycloneDX 1.7 and SARIF 2.1.0 JSON schemas are embedded in the binary (`internal/report/schema/schemas/`, origin and licenses in its README). `pqcscope scan --format cbom|sarif --validate` checks the report against them before writing it, offline, and exits `1` if it does not conform. The test suite validates the fixture reports the same way. CBOM `serialNumber` is a random RFC 4122 version 4 UUID URN, as the schema requires.
 
 ## Roadmap
 
