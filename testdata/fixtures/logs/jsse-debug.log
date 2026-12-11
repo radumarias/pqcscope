@@ -1,0 +1,40 @@
+javax.net.ssl|DEBUG|01|main|2026-12-07 06:03:00.001 EET|ClientHello.java:641|Produced ClientHello handshake message (
+"ClientHello": {
+  "client version"      : "TLSv1.2",
+  "cipher suites"       : "[TLS_AES_256_GCM_SHA384(0x1302), TLS_RSA_WITH_3DES_EDE_CBC_SHA(0x000A), SSL_RSA_WITH_RC4_128_MD5(0x0004)]",
+  "extensions"          : [
+    "supported_groups (10)": {
+      "versions": [x25519, secp256r1, ffdhe2048]
+    }
+  ]
+}
+)
+javax.net.ssl|DEBUG|01|main|2026-12-07 06:03:00.050 EET|ServerHello.java:888|Consuming ServerHello handshake message (
+"ServerHello": {
+  "server version"      : "TLSv1.2",
+  "cipher suite"        : "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384(0xC030)",
+  "compression methods" : "00",
+  "extensions"          : [
+    "renegotiation_info (65,281)": {
+      "renegotiated connection": [<no renegotiated connection>]
+    }
+  ]
+}
+)
+javax.net.ssl|DEBUG|01|main|2026-12-07 06:03:00.070 EET|ECDHServerKeyExchange.java:525|Consuming ECDH ServerKeyExchange handshake message (
+"ECDH ServerKeyExchange": {
+  "parameters": {
+    "named group": "secp256r1"
+    "ecdh public": { ... }
+  },
+  "digital signature":  {
+    "signature algorithm": "rsa_pss_rsae_sha256"
+    "signature": { ... }
+  }
+}
+)
+javax.net.ssl|DEBUG|01|main|2026-12-07 06:03:00.090 EET|Finished.java:917|Consuming server Finished handshake message (
+"Finished": {
+  "verify data": { 0000: 01 02 03 }
+}
+)

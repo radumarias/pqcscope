@@ -1,0 +1,6 @@
+{"ts":"2026-12-07T06:06:00Z","level":"info","msg":"tls handshake","attributes":{"tls.protocol.version":"1.2","tls.cipher":"TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA","tls.curve":"secp256r1"}}
+{"ts":"2026-12-07T06:06:01Z","level":"info","msg":"tls handshake","attributes":{"tls.protocol.version":"1.3","tls.cipher":"TLS_AES_128_GCM_SHA256","tls.curve":"X25519MLKEM768"}}
+{"ClientRequestHost":"example.com","ClientSSLProtocol":"TLSv1.2","ClientSSLCipher":"AES128-SHA","ClientTLSKeyExchangeGroup":"X25519","OriginTLSKeyExchangeGroup":"X25519MLKEM768"}
+level=info msg="handshake ok" tls_cipher=ECDHE-ECDSA-CHACHA20-POLY1305 kex_group=X25519MLKEM768 sigalg=ecdsa_secp256r1_sha256
+level=warn msg="upstream" ssh_kex=diffie-hellman-group14-sha1 hostkey_algorithm=ssh-rsa
+/usr/lib/python3/site-packages/paramiko/transport.py:259: CryptographyDeprecationWarning: TripleDES has been moved to cryptography.hazmat.decrepit.ciphers.algorithms.TripleDES

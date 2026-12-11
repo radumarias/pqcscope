@@ -222,6 +222,18 @@ The verdict, category and API are carried into the text report, SARIF result pro
 
 Lists that contain a hybrid group, `DEFAULT`, and commented-out lines are not flagged. The config detector reads configuration file types (`*.conf`, `*.cnf`, `*.cfg`, `*.properties`, `*.sh`, `*.yml`, `sshd_config*`, `Dockerfile*`, ...) plus Go and Java sources for the settings above, and is selected by `--lang config`, not by the file's own language. Its findings carry the language `config`.
 
+### Log scanning (`pqcscope logs`)
+
+`pqcscope logs` is a separate, opt-in command: `pqcscope scan` never reads logs. It streams one or more log files line by line (`-` reads stdin; gzip is detected automatically) and reports quantum-vulnerable or weak algorithms that were actually negotiated, in the same text, SARIF and CBOM formats.
+
+```sh
+pqcscope logs /var/log/nginx/access.log
+zcat auth.log.1.gz | pqcscope logs - --format sarif --output logs.sarif
+pqcscope logs app.log --fail-on high
+```
+
+Detection is deterministic (regular expressions and a small state machine): nginx, Apache and HAProxy TLS fields, OpenSSH sshd kex, host key, cipher and MAC lines, Java JSSE handshake debug, OpenSSL and Go crypto/tls errors, and JSON or logfmt fields such as `ssl_cipher`, `tls.cipher` or `curve`. Repeated lines collapse into one finding with a count. No model is involved and nothing leaves the machine. `--fail-on` defaults to `none` for logs; `--max-line-bytes` bounds a single line.
+
 ## Output
 
 One scan can emit:
