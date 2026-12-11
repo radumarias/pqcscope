@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"fmt"
 	"github.com/spf13/cobra"
 
 	"github.com/radumarias/pqcscope/internal/version"
@@ -37,7 +38,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the pqcscope version",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			cmd.Printf("pqcscope %s\n", version.String())
+			fmt.Fprintf(cmd.OutOrStdout(), "pqcscope %s\n", version.String())
 		},
 	}
 }
