@@ -39,6 +39,14 @@ type Finding struct {
 	// same ID across runs, and the ID does not change when unrelated code
 	// moves it to another line. Empty until AssignIDs has run.
 	ID string
+
+	// Waived is set by a waiver file (--waivers) that accepts this finding by
+	// its ID. A waived finding is still reported but does not trip --fail-on.
+	Waived bool
+	// WaiverReason is the reason given in the waiver file.
+	WaiverReason string
+	// WaiverExpires is the waiver's last day (YYYY-MM-DD), or empty.
+	WaiverExpires string
 }
 
 // IsProduct reports whether the finding is in a product path. An unset

@@ -76,7 +76,19 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		if f.ID != "" {
 			fingerprints = map[string]string{finding.SARIFFingerprintKey: f.ID}
 		}
+		var suppressions []suppression
+		if f.Waived {
+			suppressions = []suppression{{Kind: "external", Status: "accepted", Justification: f.WaiverReason}}
+			if props == nil {
+				props = map[string]any{}
+			}
+			props["waived"] = true
+			if f.WaiverExpires != "" {
+				props["waiverExpires"] = f.WaiverExpires
+			}
+		}
 		results = append(results, sarifResult{
+			Suppressions:        suppressions,
 			Properties:          props,
 			PartialFingerprints: fingerprints,
 			RuleID:              f.RuleID,
@@ -179,9 +191,18 @@ type sarifResult struct {
 	// finding.SARIFFingerprintKey. It lets code scanning, and later the
 	// ratchet and waivers, recognise the same finding across runs.
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	// Suppressions marks a finding accepted by a waiver file (SARIF 2.1.0
+	// section 3.27.23): kind "external", status "accepted", with the reason.
+	Suppressions []suppression `json:"suppressions,omitempty"`
 	// Properties carries per-result algorithm, verdict and category when a
 	// detector classifies a specific algorithm.
 	Properties map[string]any `json:"properties,omitempty"`
+}
+
+type suppression struct {
+	Kind          string `json:"kind"`
+	Status        string `json:"status,omitempty"`
+	Justification string `json:"justification,omitempty"`
 }
 
 type location struct {

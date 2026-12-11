@@ -31,6 +31,12 @@ inputs:
     description: Output file path
     required: false
     default: "pqcscope.sarif"
+  waivers:
+    description: >-
+      Optional YAML waiver file that accepts known findings by their stable ID (id, reason, optional expires).
+      Waived findings are reported as waived and do not trip fail-on
+    required: false
+    default: ""
   rules-dir:
     description: Optional directory of extra YAML rule packs
     required: false
@@ -125,6 +131,7 @@ runs:
         PQCSCOPE_OUTPUT: ${{ inputs.output }}
         PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
         PQCSCOPE_FAIL_ON_INCLUDE_NONPRODUCT: ${{ inputs.fail-on-include-nonproduct }}
+        PQCSCOPE_WAIVERS: ${{ inputs.waivers }}
       run: |
         # A caller that fills an input from an empty expression, such as a
         # workflow_dispatch input on a push event, sends an empty value and does
@@ -145,6 +152,9 @@ runs:
         include_nonproduct="$(printf '%s' "$include_nonproduct" | tr '[:upper:]' '[:lower:]')"
         if [ "$include_nonproduct" = "true" ]; then
           args+=(--fail-on-include-nonproduct)
+        fi
+        if [ -n "$PQCSCOPE_WAIVERS" ]; then
+          args+=(--waivers "$PQCSCOPE_WAIVERS")
         fi
         # "--" ends the flags, so a path that starts with "-" stays a path.
         "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "${PQCSCOPE_PATH:-.}"

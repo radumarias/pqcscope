@@ -49,7 +49,17 @@ func Render(findings []finding.Finding) []byte {
 		return sorted[i].Line < sorted[j].Line
 	})
 
-	fmt.Fprintf(&b, "pqcscope: %d finding(s), HNDL key exchange ranked above signatures\n\n", len(sorted))
+	waivedNote := ""
+	waived := 0
+	for _, f := range sorted {
+		if f.Waived {
+			waived++
+		}
+	}
+	if waived > 0 {
+		waivedNote = fmt.Sprintf(" (%d waived)", waived)
+	}
+	fmt.Fprintf(&b, "pqcscope: %d finding(s)%s, HNDL key exchange ranked above signatures\n\n", len(sorted), waivedNote)
 	for i, f := range sorted {
 		title := f.Title
 		if title == "" {
@@ -66,6 +76,13 @@ func Render(findings []finding.Finding) []byte {
 		fmt.Fprintf(&b, "   %s:%d\n", f.File, f.Line)
 		if f.ID != "" {
 			fmt.Fprintf(&b, "   id: %s\n", f.ID)
+		}
+		if f.Waived {
+			until := ""
+			if f.WaiverExpires != "" {
+				until = " until " + f.WaiverExpires
+			}
+			fmt.Fprintf(&b, "   waived%s: %s (does not trip --fail-on)\n", until, collapseSpace(f.WaiverReason))
 		}
 		if !f.IsProduct() {
 			fmt.Fprintf(&b, "   path class: %s (does not trip --fail-on unless --fail-on-include-nonproduct)\n", f.PathClass)
