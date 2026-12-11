@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"os/signal"
 	"strings"
 
@@ -32,7 +33,8 @@ func scanLogs(ctx context.Context, cmd *cobra.Command, inputs []string, maxLineB
 		if err != nil {
 			return nil, err
 		}
-		source := in
+		// Slash-separated, so SARIF artifact URIs are valid on Windows too.
+		source := filepath.ToSlash(in)
 		if in == "-" {
 			source = "stdin"
 		}
@@ -94,7 +96,7 @@ Log scanning is separate from "pqcscope scan" and never runs unless asked for.`,
 			if err != nil {
 				return err
 			}
-			body, err := render(format, strings.Join(args, ","), result, nil)
+			body, err := render(format, logsTarget(format, args), result, nil)
 			if err != nil {
 				return err
 			}
@@ -112,4 +114,14 @@ Log scanning is separate from "pqcscope scan" and never runs unless asked for.`,
 	cmd.Flags().StringVar(&failOn, "fail-on", "none", "Exit 2 if log findings are at or above this severity (low, medium, high); none never exits 2")
 	cmd.Flags().IntVar(&maxLineBytes, "max-line-bytes", logscan.DefaultMaxLineBytes, "Truncate log lines longer than this many bytes")
 	return cmd
+}
+
+// logsTarget is the report target for log inputs: the comma-joined inputs
+// for CBOM and text. SARIF gets "" because its target becomes a base directory
+// put in front of every artifact URI, and log paths are already complete.
+func logsTarget(format string, inputs []string) string {
+	if strings.EqualFold(strings.TrimSpace(format), "sarif") {
+		return ""
+	}
+	return strings.Join(inputs, ",")
 }
