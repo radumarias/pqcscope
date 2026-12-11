@@ -88,6 +88,7 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 			}
 		}
 		results = append(results, sarifResult{
+			BaselineState:       f.BaselineState,
 			Suppressions:        suppressions,
 			Properties:          props,
 			PartialFingerprints: fingerprints,
@@ -191,6 +192,9 @@ type sarifResult struct {
 	// finding.SARIFFingerprintKey. It lets code scanning, and later the
 	// ratchet and waivers, recognise the same finding across runs.
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	// BaselineState is "new" or "unchanged" when the scan ran with
+	// --baseline (SARIF 2.1.0 section 3.27.24), and absent otherwise.
+	BaselineState string `json:"baselineState,omitempty"`
 	// Suppressions marks a finding accepted by a waiver file (SARIF 2.1.0
 	// section 3.27.23): kind "external", status "accepted", with the reason.
 	Suppressions []suppression `json:"suppressions,omitempty"`

@@ -49,6 +49,19 @@ func Render(findings []finding.Finding) []byte {
 		return sorted[i].Line < sorted[j].Line
 	})
 
+	baselineNote := ""
+	newCount, withBaseline := 0, false
+	for _, f := range sorted {
+		if f.BaselineState != "" {
+			withBaseline = true
+		}
+		if f.BaselineState == finding.BaselineNew {
+			newCount++
+		}
+	}
+	if withBaseline {
+		baselineNote = fmt.Sprintf(" (%d new, %d in the baseline)", newCount, len(sorted)-newCount)
+	}
 	waivedNote := ""
 	waived := 0
 	for _, f := range sorted {
@@ -59,7 +72,7 @@ func Render(findings []finding.Finding) []byte {
 	if waived > 0 {
 		waivedNote = fmt.Sprintf(" (%d waived)", waived)
 	}
-	fmt.Fprintf(&b, "pqcscope: %d finding(s)%s, HNDL key exchange ranked above signatures\n\n", len(sorted), waivedNote)
+	fmt.Fprintf(&b, "pqcscope: %d finding(s)%s%s, HNDL key exchange ranked above signatures\n\n", len(sorted), baselineNote, waivedNote)
 	for i, f := range sorted {
 		title := f.Title
 		if title == "" {
@@ -76,6 +89,12 @@ func Render(findings []finding.Finding) []byte {
 		fmt.Fprintf(&b, "   %s:%d\n", f.File, f.Line)
 		if f.ID != "" {
 			fmt.Fprintf(&b, "   id: %s\n", f.ID)
+		}
+		switch f.BaselineState {
+		case finding.BaselineUnchanged:
+			b.WriteString("   baseline: unchanged (already in the baseline; does not trip --fail-on)\n")
+		case finding.BaselineNew:
+			b.WriteString("   baseline: new\n")
 		}
 		if f.Waived {
 			until := ""

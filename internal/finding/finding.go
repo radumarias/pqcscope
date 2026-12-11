@@ -47,6 +47,22 @@ type Finding struct {
 	WaiverReason string
 	// WaiverExpires is the waiver's last day (YYYY-MM-DD), or empty.
 	WaiverExpires string
+	// BaselineState is set by the pull-request ratchet (--baseline):
+	// BaselineNew for a finding the baseline report does not have,
+	// BaselineUnchanged for one it has. Empty when no baseline was given.
+	BaselineState string
+}
+
+// Baseline states, the same values SARIF uses for result.baselineState.
+const (
+	BaselineNew       = "new"
+	BaselineUnchanged = "unchanged"
+)
+
+// InBaseline reports whether the ratchet found this finding in the baseline.
+// Such a finding is still reported but does not trip --fail-on.
+func (f Finding) InBaseline() bool {
+	return f.BaselineState == BaselineUnchanged
 }
 
 // IsProduct reports whether the finding is in a product path. An unset

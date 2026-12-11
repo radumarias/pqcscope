@@ -80,6 +80,7 @@ pqcscope version
 | `--fail-on` | Exit `2` on findings at or above `low`, `medium`, or `high`. Default `none`: never exit `2` |
 | `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
 | `--path-class` | Override the path class: `glob=class`, class is `product`, `test`, `vendor` or `docs`; repeatable. See [Path classes](#path-classes-product-test-vendor-docs) |
+| `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text); findings already in it do not trip `--fail-on`. See [Pull-request ratchet](#pull-request-ratchet---baseline) |
 | `--waivers` | YAML waiver file: accept known findings by ID, with a reason and optional expiry; waived findings do not trip `--fail-on`. See [Waivers](#waivers---waivers) |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
@@ -114,6 +115,7 @@ Where the class is recorded: the text report adds a `path class:` line to every 
 
 ### Stable finding IDs
 
+Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and the planned waivers (suppress a specific finding) are keyed on.
 Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the planned pull-request ratchet (report only new findings) and [waivers](#waivers---waivers) (accept a specific finding) are keyed on.
 
 - **Where it appears:** SARIF `results[].partialFingerprints["pqcscopeFindingId/v1"]` (the key GitHub code scanning uses to match alerts across runs), an `id:` line in the text report, and the CBOM component property `pqcscope:finding-id`.
@@ -123,6 +125,24 @@ Every finding gets a deterministic ID that stays the same across runs and when u
 - **Duplicates:** findings that agree on everything above (the same line twice in a file) get occurrence indexes 0, 1, 2, ... in line order, so they have distinct IDs. Adding another identical finding above them renumbers the later ones; this is the one case where an ID changes without its finding changing.
 - **Versioning:** the `/v1` suffix of the key is the scheme version. A change to what is hashed will use a new key (`/v2`) rather than silently reusing `/v1`.
 
+### Pull-request ratchet (--baseline)
+
+A repository that adopts pqcscope usually has findings already. The ratchet lets a pull request fail only on findings it introduces: scan the base ref once, then pass that report as `--baseline`. Findings whose [stable ID](#stable-finding-ids) is in the baseline are marked `unchanged` and do not trip `--fail-on`; every other finding is `new` and gates as usual.
+
+```bash
+# On the base ref (for example main)
+pqcscope scan . --format sarif --output base.sarif
+
+# On the pull request: exit 2 only for new findings at or above high
+pqcscope scan . --fail-on high --baseline base.sarif
+```
+
+- **Baseline formats:** any pqcscope report: SARIF, CycloneDX CBOM or text. A report with no findings is an empty baseline (every finding is new). A report with findings but no IDs (from a build before stable IDs, or another ID version) is rejected rather than treated as empty.
+- **Marking:** SARIF results get `baselineState` `new` or `unchanged` (the SARIF 2.1.0 property code scanning understands), CBOM components get the property `pqcscope:baseline-state`, and the text report adds `baseline: new` or `baseline: unchanged` per finding and a `(N new, M in the baseline)` count. Unchanged findings are still reported.
+- **What counts as unchanged:** the same ID, so moving code within a file keeps a finding unchanged, while editing the matched line, renaming the file or changing the rule makes it new. The path-class rules still apply: a new finding in a test path trips the gate only with `--fail-on-include-nonproduct`.
+- **Without `--baseline`** nothing is marked and the gate is unchanged.
+
+The GitHub Action takes `baseline` (a report file) or `baseline-ref` (a commit to scan as the baseline in a temporary git worktree). See [AGENTS.md, section 1](AGENTS.md#pull-request-ratchet) for a workflow.
 ### Waivers (--waivers)
 
 A waiver accepts one known finding by its [stable ID](#stable-finding-ids), with a reason and an optional expiry date. Waived findings are still reported, marked as waived, but never trip `--fail-on`.
@@ -224,6 +244,7 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
 This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), `waivers` (a waiver file). An empty `path` means `.` and an empty `fail-on` means `high`.
 
 The Action builds inside its own directory, so the calling repository needs no Go code, and it caches that build apart from the caller's Go caches. It leaves the Go it installs first on `PATH` for the rest of the job, so run it in its own job if other steps need a different Go.
@@ -231,6 +252,10 @@ The Action builds inside its own directory, so the calling repository needs no G
 The full copy-paste workflow for another repository, with `pull_request`, `push` and `workflow_dispatch` triggers (inputs `path` and `fail-on`), SARIF and CBOM steps, the SARIF upload and the required permissions, is kept in one place: [AGENTS.md, section 1](AGENTS.md#1-add-the-github-action-to-a-target-repository).
 
 The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
+
+## Container image and worker
+
+A `Dockerfile` builds the CLI (with cgo) into a small non-root image whose entry point scans a mounted directory, writes SARIF and CBOM reports and exits 0, 2 (findings at or above `--fail-on`) or 1 (error). There is also an example Kubernetes Job. See [docs/deploy-worker.md](docs/deploy-worker.md). The image is not published yet.
 
 ## Contributing
 
