@@ -77,6 +77,7 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 			fingerprints = map[string]string{finding.SARIFFingerprintKey: f.ID}
 		}
 		results = append(results, sarifResult{
+			BaselineState:       f.BaselineState,
 			Properties:          props,
 			PartialFingerprints: fingerprints,
 			RuleID:              f.RuleID,
@@ -179,6 +180,9 @@ type sarifResult struct {
 	// finding.SARIFFingerprintKey. It lets code scanning, and later the
 	// ratchet and waivers, recognise the same finding across runs.
 	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+	// BaselineState is "new" or "unchanged" when the scan ran with
+	// --baseline (SARIF 2.1.0 section 3.27.24), and absent otherwise.
+	BaselineState string `json:"baselineState,omitempty"`
 	// Properties carries per-result algorithm, verdict and category when a
 	// detector classifies a specific algorithm.
 	Properties map[string]any `json:"properties,omitempty"`

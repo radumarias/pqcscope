@@ -31,6 +31,19 @@ inputs:
     description: Output file path
     required: false
     default: "pqcscope.sarif"
+  baseline:
+    description: >-
+      Pull-request ratchet: path to an earlier pqcscope report (SARIF, CBOM or text) of the base ref.
+      Findings whose stable ID is in it are marked unchanged and do not trip fail-on. Do not set it together with baseline-ref
+    required: false
+    default: ""
+  baseline-ref:
+    description: >-
+      Pull-request ratchet: a git ref or commit (for example the pull request's base SHA) to scan as the baseline,
+      in a temporary worktree of the repository around path. Empty means no ratchet. The commit has to be in the clone
+      (checkout with fetch-depth 0) or fetchable from origin
+    required: false
+    default: ""
   rules-dir:
     description: Optional directory of extra YAML rule packs
     required: false
@@ -114,6 +127,62 @@ runs:
         path: ${{ runner.temp }}/pqcscope-go
         key: ${{ steps.go-cache-restore.outputs.cache-primary-key }}
 
+    # Scans baseline-ref in a temporary git worktree, with the same path and rule
+    # packs, so its finding IDs can be compared with the scan below.
+    - name: Scan the baseline ref
+      id: baseline
+      if: inputs.baseline-ref != ''
+      shell: bash
+      env:
+        PQCSCOPE_PATH: ${{ inputs.path }}
+        PQCSCOPE_BASELINE: ${{ inputs.baseline }}
+        PQCSCOPE_BASELINE_REF: ${{ inputs.baseline-ref }}
+        PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
+      run: |
+        set -eo pipefail
+        if [ -n "$PQCSCOPE_BASELINE" ]; then
+          echo "::error::pqcscope: set baseline or baseline-ref, not both"
+          exit 1
+        fi
+        target="${PQCSCOPE_PATH:-.}"
+        dir="$target"
+        name=""
+        if [ ! -d "$dir" ]; then
+          dir="$(dirname -- "$target")"
+          name="$(basename -- "$target")"
+        fi
+        top="$(git -C "$dir" rev-parse --show-toplevel)"
+        prefix="$(git -C "$dir" rev-parse --show-prefix)"
+        ref="$PQCSCOPE_BASELINE_REF"
+        sha="$(git -C "$top" rev-parse --verify --quiet "$ref^{commit}" || true)"
+        if [ -z "$sha" ]; then
+          # A shallow pull_request checkout does not have the base commit.
+          # "--" ends the options, so a ref that starts with "-" stays a ref.
+          if ! git -C "$top" fetch --no-tags --depth=1 origin -- "$ref"; then
+            echo "::error::pqcscope: cannot find or fetch baseline-ref '$ref'. Check out with fetch-depth: 0, or keep the git credentials so it can be fetched"
+            exit 1
+          fi
+          sha="$(git -C "$top" rev-parse --verify 'FETCH_HEAD^{commit}')"
+        fi
+        wt="$RUNNER_TEMP/pqcscope-baseline-tree"
+        out="$RUNNER_TEMP/pqcscope-baseline.sarif"
+        rm -rf "$wt"
+        git -C "$top" worktree add --detach --quiet "$wt" "$sha"
+        base_target="$wt/$prefix$name"
+        if [ -e "$base_target" ]; then
+          args=(--format sarif --output "$out" --fail-on none)
+          if [ -n "$PQCSCOPE_RULES_DIR" ]; then
+            args+=(--rules-dir "$PQCSCOPE_RULES_DIR")
+          fi
+          "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "$base_target"
+        else
+          # The path is new in this change: an empty baseline, so every finding is new.
+          printf '%s\n' '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"pqcscope"}},"results":[]}]}' > "$out"
+        fi
+        git -C "$top" worktree remove --force "$wt"
+        echo "baseline $ref ($sha) scanned"
+        echo "file=$out" >> "$GITHUB_OUTPUT"
+
     - name: Run pqcscope
       shell: bash
       # The inputs reach the script as environment variables. Pasted into the
@@ -125,6 +194,8 @@ runs:
         PQCSCOPE_OUTPUT: ${{ inputs.output }}
         PQCSCOPE_RULES_DIR: ${{ inputs.rules-dir }}
         PQCSCOPE_FAIL_ON_INCLUDE_NONPRODUCT: ${{ inputs.fail-on-include-nonproduct }}
+        PQCSCOPE_BASELINE: ${{ inputs.baseline }}
+        PQCSCOPE_BASELINE_SCANNED: ${{ steps.baseline.outputs.file }}
       run: |
         # A caller that fills an input from an empty expression, such as a
         # workflow_dispatch input on a push event, sends an empty value and does
@@ -145,6 +216,10 @@ runs:
         include_nonproduct="$(printf '%s' "$include_nonproduct" | tr '[:upper:]' '[:lower:]')"
         if [ "$include_nonproduct" = "true" ]; then
           args+=(--fail-on-include-nonproduct)
+        fi
+        baseline="${PQCSCOPE_BASELINE:-$PQCSCOPE_BASELINE_SCANNED}"
+        if [ -n "$baseline" ]; then
+          args+=(--baseline "$baseline")
         fi
         # "--" ends the flags, so a path that starts with "-" stays a path.
         "$RUNNER_TEMP/pqcscope-bin/pqcscope" scan "${args[@]}" -- "${PQCSCOPE_PATH:-.}"

@@ -39,6 +39,23 @@ type Finding struct {
 	// same ID across runs, and the ID does not change when unrelated code
 	// moves it to another line. Empty until AssignIDs has run.
 	ID string
+
+	// BaselineState is set by the pull-request ratchet (--baseline):
+	// BaselineNew for a finding the baseline report does not have,
+	// BaselineUnchanged for one it has. Empty when no baseline was given.
+	BaselineState string
+}
+
+// Baseline states, the same values SARIF uses for result.baselineState.
+const (
+	BaselineNew       = "new"
+	BaselineUnchanged = "unchanged"
+)
+
+// InBaseline reports whether the ratchet found this finding in the baseline.
+// Such a finding is still reported but does not trip --fail-on.
+func (f Finding) InBaseline() bool {
+	return f.BaselineState == BaselineUnchanged
 }
 
 // IsProduct reports whether the finding is in a product path. An unset

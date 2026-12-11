@@ -85,6 +85,9 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 		if f.PathClass != "" {
 			props = append(props, property{Name: "pqcscope:path-class", Value: f.PathClass})
 		}
+		if f.BaselineState != "" {
+			props = append(props, property{Name: "pqcscope:baseline-state", Value: f.BaselineState})
+		}
 		doc.Components = append(doc.Components, component{
 			Properties:  props,
 			Type:        "cryptographic-asset",
