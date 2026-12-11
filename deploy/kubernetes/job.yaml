@@ -1,0 +1,67 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Example: scan one Git repository as a Kubernetes Job.
+#
+# A generic starting point. Adapt the image, the repository URL and the way the
+# reports leave the pod (here they only go to the log) to the harness you use.
+# The scan itself makes no network calls. Only the init container does, to
+# fetch the code.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pqcscope-scan
+  labels:
+    app.kubernetes.io/name: pqcscope-worker
+spec:
+  backoffLimit: 0 # exit 2 is a finding, not a failure to retry
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pqcscope-worker
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: out
+          emptyDir: {}
+      initContainers:
+        - name: fetch
+          image: alpine/git:latest # pin a version or digest
+          args: ["clone", "--depth=1", "https://github.com/radumarias/pqcscope.git", "/work"]
+          volumeMounts:
+            - { name: work, mountPath: /work }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+      containers:
+        - name: scan
+          image: pqcscope-worker:latest # the image built from the Dockerfile; pin a tag or digest
+          env:
+            - { name: PQCSCOPE_FAIL_ON, value: "high" }
+            - { name: PQCSCOPE_FORMATS, value: "sarif cbom" }
+          # Print the result file after the scan, so it shows in the Job log.
+          # The shell wrapper keeps the worker's exit status.
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              /usr/local/bin/pqcscope-worker; code=$?
+              cat /out/result.json
+              exit $code
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          volumeMounts:
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: out, mountPath: /out }
+          securityContext: *locked
