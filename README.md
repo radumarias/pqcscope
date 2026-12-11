@@ -209,7 +209,7 @@ The Action is pre-alpha, same as the CLI. Pin a tag once v0.1 exists.
 
 ## Container image and worker
 
-A `Dockerfile` builds the CLI (with cgo) into a small non-root image whose entry point scans a mounted directory, writes SARIF and CBOM reports and exits 0, 2 (findings at or above `--fail-on`) or 1 (error). There is also an example Kubernetes Job. See [docs/deploy-worker.md](docs/deploy-worker.md). The image is not published yet.
+A `Dockerfile` builds the CLI (with cgo) into a small non-root image whose entry point scans a mounted directory, writes SARIF and CBOM reports and exits 0, 2 (findings at or above `--fail-on`) or 1 (error). Images for linux/amd64 and linux/arm64 are published to `ghcr.io/radumarias/pqcscope` from `main` (`:main`) and from release tags (`:<version>`, `:latest`). There is also an example Kubernetes Job that exports the reports (S3-compatible upload or `kubectl exec`), and a generic agent-harness contract in `deploy/harness/`. See [docs/deploy-worker.md](docs/deploy-worker.md).
 
 ## Contributing
 

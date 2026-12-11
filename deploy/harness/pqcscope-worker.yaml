@@ -1,0 +1,97 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# Generic agent-harness definition for the pqcscope worker.
+#
+# No harness has been chosen yet, so this file is not in any harness's own
+# format. It is the contract a harness adapter needs: which image to run,
+# which inputs it takes (environment and mounts), which outputs it writes,
+# and what the exit codes mean. Translate it into the harness's task or
+# worker definition when one is picked. docs/deploy-worker.md explains each
+# field; deploy/worker.sh is the implementation.
+apiVersion: pqcscope.dev/v1alpha1
+kind: WorkerContract
+metadata:
+  name: pqcscope-worker
+  description: Scan one directory of source code for quantum-vulnerable cryptography and write SARIF, CycloneDX 1.7 CBOM and text reports.
+  license: Apache-2.0
+
+runtime:
+  image: ghcr.io/radumarias/pqcscope:latest # pin a release tag (e.g. 0.1.0) or a digest
+  platforms: [linux/amd64, linux/arm64]
+  entrypoint: /usr/local/bin/pqcscope-worker
+  user: "10001:10001"          # numeric, non-root
+  readOnlyRootFilesystem: true # only the output mount is written
+  network: none                # the scan makes no network calls; fetching code is the harness's job
+  resources:
+    cpu: { request: 250m, limit: "1" }
+    memory: { request: 256Mi, limit: 1Gi }
+  timeoutSeconds: 1800
+
+inputs:
+  mounts:
+    - name: work
+      path: /work
+      readOnly: true
+      required: true
+      description: The checked-out code to scan. The harness clones or copies it here.
+    - name: rules
+      path: /rules
+      readOnly: true
+      required: false
+      description: Optional extra YAML rule packs; set PQCSCOPE_RULES_DIR=/rules when mounted.
+  env:
+    - name: PQCSCOPE_PATH
+      default: /work
+      description: Directory to scan.
+    - name: PQCSCOPE_OUT_DIR
+      default: /out
+      description: Directory the reports are written to.
+    - name: PQCSCOPE_FORMATS
+      default: "sarif cbom"
+      allowed: [sarif, cbom, text] # space-separated list
+      description: Reports to write.
+    - name: PQCSCOPE_FAIL_ON
+      default: high
+      allowed: [low, medium, high, none]
+      description: Gate. Exit 2 when a product-path finding is at or above this severity; none never exits 2.
+    - name: PQCSCOPE_FAIL_ON_INCLUDE_NONPRODUCT
+      default: "false"
+      allowed: ["true", "false"]
+      description: Let findings in test, vendor and docs paths trip the gate too.
+    - name: PQCSCOPE_RULES_DIR
+      default: ""
+      description: Directory of extra YAML rule packs.
+  args:
+    description: Extra arguments are passed to "pqcscope scan" unchanged, e.g. ["--lang", "go,java"].
+    default: []
+
+outputs:
+  mount:
+    name: out
+    path: /out
+    readOnly: false
+    required: true
+  files:
+    - path: result.json
+      always: true # also written on exit 1 when the settings or path are bad
+      mediaType: application/json
+      description: '{"exit_code": <int>, "path": "<scanned path>", "fail_on": "<gate>", "reports": ["pqcscope.sarif", ...]}'
+    - path: pqcscope.sarif
+      when: sarif in PQCSCOPE_FORMATS
+      mediaType: application/sarif+json
+      description: SARIF 2.1.0, ready for GitHub code scanning upload.
+    - path: cbom.json
+      when: cbom in PQCSCOPE_FORMATS
+      mediaType: application/vnd.cyclonedx+json
+      description: CycloneDX 1.7 cryptographic bill of materials.
+    - path: pqcscope.txt
+      when: text in PQCSCOPE_FORMATS
+      mediaType: text/plain
+      description: Human-readable prioritized report.
+  collect: The harness copies /out after the container exits, on every exit code. Reports are written before the gate is checked, so exit 2 still has complete reports.
+
+exitCodes:
+  0: { outcome: success, retry: false, description: Scan finished; no finding trips the gate. }
+  2: { outcome: findings, retry: false, description: Findings at or above PQCSCOPE_FAIL_ON in product paths. Not an error; do not retry. }
+  1: { outcome: error, retry: false, description: Bad setting, unreadable path or scanner error. Retrying the same input gives the same result. }
