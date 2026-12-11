@@ -230,6 +230,7 @@ Flags (from the CLI):
 | `--path-class` | Override the path class: `glob=class` (class is `product`, `test`, `vendor` or `docs`), repeatable, first match wins |
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
 | `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings already in it are marked `unchanged` and do not trip `--fail-on` |
+| `--validate` | Check a `cbom` or `sarif` report against the embedded CycloneDX 1.7 / SARIF 2.1.0 schemas before writing it (offline); exit `1` if it does not conform |
 | `--waivers` | YAML waiver file (`waivers:` list of `id`, `reason`, optional `expires` YYYY-MM-DD). Waived findings are reported as waived and do not trip `--fail-on`; expired or unmatched waivers print a warning |
 | `--rules-dir` | Additional YAML rule packs |
 
