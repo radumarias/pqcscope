@@ -45,6 +45,9 @@ The Action has no `lang` input; it always scans every language the CLI supports.
 | `fail-on-include-nonproduct` | `false` | `true` lets findings in test, vendor and docs paths trip `fail-on` too |
 | `format` | `sarif` | `cbom`, `sarif`, or `text` |
 | `output` | `pqcscope.sarif` | Report file path |
+| `baseline` | _(empty)_ | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text). Findings already in it do not trip `fail-on` |
+| `baseline-ref` | _(empty)_ | Pull-request ratchet: a commit or ref to scan as the baseline, in a temporary git worktree. Do not combine with `baseline` |
+| `waivers` | _(empty)_ | Optional YAML waiver file that accepts known findings by ID (see the README, section "Waivers"). Waived findings do not trip `fail-on` |
 | `rules-dir` | _(empty)_ | Optional extra YAML rule packs |
 | `go-version` | `1.24` | Go toolchain used to build pqcscope |
 
@@ -153,6 +156,26 @@ How the workflow behaves:
 - **Code scanning upload.** Only scans of the default path are uploaded. A manual run on another path would replace the full results that code scanning keeps under the `pqcscope` category; its reports are in the `pqcscope-reports` artifact.
 - **Concurrency.** A new push to a pull request or branch cancels the scan that is still running for it. Manual runs are never cancelled this way.
 
+### Pull-request ratchet
+
+To fail a pull request only on findings it introduces, and not on findings that are already on the base branch, give the SARIF step a baseline. Two changes to the workflow above:
+
+1. In the Checkout step, add `fetch-depth: 0` under `with:` so the base commit is in the clone (keep `persist-credentials: false`).
+2. In the "Scan (SARIF)" step, add `baseline-ref: ${{ github.event.pull_request.base.sha }}` under `with:`. On `push` and `workflow_dispatch` the value is empty, so those runs gate on every finding as before.
+
+```yaml
+      - name: Scan (SARIF)
+        uses: radumarias/pqcscope@main
+        with:
+          path: ${{ inputs.path || '.' }}
+          format: sarif
+          output: pqcscope.sarif
+          fail-on: ${{ inputs.fail-on || 'high' }}
+          baseline-ref: ${{ github.event.pull_request.base.sha }}
+```
+
+The Action scans that commit in a temporary git worktree with the same path and rule packs, then runs the real scan with `--baseline`. Findings already on the base are still in the report, with SARIF `baselineState: unchanged`; only `new` findings trip `fail-on`. If you already have a base report (for example an artifact from the last `main` run), pass it as `baseline: <file>` instead.
+
 ## 2. Install the CLI locally
 
 Need Go 1.24 or later. A first release has not been tagged, so do not use `@latest`.
@@ -206,6 +229,8 @@ Flags (from the CLI):
 | `--fail-on-include-nonproduct` | Let findings in `test`, `vendor` and `docs` paths trip `--fail-on` too. Default: only `product` paths do |
 | `--path-class` | Override the path class: `glob=class` (class is `product`, `test`, `vendor` or `docs`), repeatable, first match wins |
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
+| `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings already in it are marked `unchanged` and do not trip `--fail-on` |
+| `--waivers` | YAML waiver file (`waivers:` list of `id`, `reason`, optional `expires` YYYY-MM-DD). Waived findings are reported as waived and do not trip `--fail-on`; expired or unmatched waivers print a warning |
 | `--rules-dir` | Additional YAML rule packs |
 
 Aliases such as `py`, `golang`, `rs`, `js`/`ts`, and `conf` are accepted. The CLI `--lang` help text currently omits `config`; `config` is valid and is documented in the README.
@@ -222,6 +247,8 @@ The document is SARIF 2.1.0 (`version`, `$schema`). Read `runs[0].results[]`:
 - `level` — `error` (severity `high` or `critical`), `warning` (`low` or `medium`), `note` (`info`)
 - `message.text`
 - `locations[].physicalLocation.artifactLocation.uri`, `region.startLine` / `startColumn`, and `region.snippet.text`. The `uri` is relative to the root of the Git repository around the scanned path, which is how GitHub code scanning reads it: a scan of `services` reports `services/api/keys.go`. Outside a repository it is relative to the scanned path. The text report and the CBOM always use the scanned path.
+- `baselineState` — `new` or `unchanged`, only when the scan ran with `--baseline`
+- `suppressions` — present only for a finding accepted by `--waivers`: `kind: external`, `status: accepted`, `justification` (the waiver reason)
 - `partialFingerprints["pqcscopeFindingId/v1"]` — the stable finding ID (16 hex digits). The same finding gets the same ID across runs and when unrelated code moves it to another line. See the README, section "Stable finding IDs"
 - `properties` (when a detector classified an algorithm): `algorithm`, `api`, `verdict`, `category`, `oid`
 
@@ -247,7 +274,8 @@ There is no CycloneDX `quantumSafety` object in this output. Every algorithm com
 2. Work critical and high first. Key-exchange / harvest-now-decrypt-later findings outrank signatures. ECDSA P-256 is escalated to severity `critical`.
 3. For each result, open the file and line, read the snippet, and confirm the API is really in use (not a comment, string, or test fixture).
 4. Map the algorithm to a migration in section 5. Do not invent library APIs or version gates; record unknown rather than guessing.
-5. Prefer a missed call over a noisy change. Do not open a fix pull request unless the user asked. The scanner already skips `.git`, `node_modules`, `vendor`, `target`, `dist`, `build`, and `.idea`.
+5. To accept a finding that will not be fixed now, add its ID to a waiver file with a reason and an expiry date and pass `--waivers` (Action input `waivers`); do not delete or edit the code just to silence it.
+6. Prefer a missed call over a noisy change. Do not open a fix pull request unless the user asked. The scanner already skips `.git`, `node_modules`, `vendor`, `target`, `dist`, `build`, and `.idea`.
 
 ## 4. Languages
 
