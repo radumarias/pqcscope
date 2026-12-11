@@ -231,7 +231,7 @@ func itoa(n int) string {
 // unsupportedLanguages maps source file extensions to languages pqcscope
 // does not scan yet.
 var unsupportedLanguages = map[string]string{
-	".php": "php", ".kt": "kotlin", ".kts": "kotlin", ".swift": "swift",
+	".kt": "kotlin", ".kts": "kotlin", ".swift": "swift",
 	".rb": "ruby", ".cs": "csharp", ".c": "c", ".h": "c",
 	".cc": "c++", ".cpp": "c++", ".cxx": "c++", ".hpp": "c++", ".hh": "c++", ".hxx": "c++",
 	".m": "objective-c", ".mm": "objective-c", ".scala": "scala", ".dart": "dart",

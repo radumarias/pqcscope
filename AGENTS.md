@@ -291,9 +291,11 @@ On `main` today:
 - **Python** — tree-sitter detector when built with cgo. It resolves import aliases and reports only calls that resolve to a known crypto API (PyCA cryptography, pycryptodome, `rsa`, `ecdsa`, PyNaCl, paramiko, PyJWT, python-jose, jwcrypto). `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list (no cgo required). Without cgo, `.py` files fall back to the YAML rule `python-rsa-generate-private-key`, run over a view of the file without comments and docstrings.
 - **Node / TypeScript** — tree-sitter detector when built with cgo, for `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.mjs` and `.cjs`. It covers `node:crypto`, WebCrypto and common libraries (node-forge, jsonwebtoken, jose, elliptic, node-rsa, crypto-js, tweetnacl, `@noble/curves`, jsrsasign), with no cross-file tracking yet. `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` and `package.json` are matched against a curated package list (no cgo required). Without cgo, the built-in Node YAML rules (`node-*`) run over a view of the file without comments.
 
+- **PHP** — pure-Go lexer detector (no cgo needed) for `.php`: the OpenSSL extension, `md5`/`sha1`/`hash`, mcrypt constants, libsodium, phpseclib, firebase/php-jwt and lcobucci/jwt. Rule IDs `php-*`. Composer files are not read yet.
+
 Not covered yet: other lockfile formats (for example `pnpm-lock.yaml`), certificate inventory, and languages outside this list. The README describes each detector in detail.
 
-Planned: PHP, Kotlin, and Swift.
+Planned: Kotlin and Swift.
 
 ## 5. Recommended migration mapping
 
