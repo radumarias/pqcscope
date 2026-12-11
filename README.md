@@ -220,7 +220,7 @@ The verdict, category and API are carried into the text report, SARIF result pro
 | Java `jdk.tls.namedGroups` (properties, `-D`, `System.setProperty`) | no hybrid group |
 | OpenSSH `KexAlgorithms` | no `mlkem768x25519-sha256` / `sntrup761x25519-sha512`, or the hybrid is removed with `-`; `+` / `^` prefixes keep the defaults and are not flagged |
 
-Lists that contain a hybrid group, `DEFAULT`, and commented-out lines are not flagged. The config detector reads configuration file types (`*.conf`, `*.cnf`, `*.cfg`, `*.properties`, `*.sh`, `*.yml`, `sshd_config*`, `Dockerfile*`, ...) plus Go and Java sources for the settings above, and is selected by `--lang config`, not by the file's own language. Its findings carry the language `config`.
+Lists that contain a hybrid group, `DEFAULT`, and commented-out lines are not flagged. The config detector reads configuration file types (`*.conf`, `*.cnf`, `*.cfg`, `*.properties`, `*.sh`, `*.yml`, `sshd_config*`, `Dockerfile*`, ...) plus Go and Java sources for the settings above, and is selected by `--lang config`, not by the file's own language. Go template files (`.tpl`, `.tmpl`) inside a Helm chart (a directory tree with `Chart.yaml`) are not read, because they are template source and not configuration; they are listed under "Not assessed". YAML in the chart is still read. Its findings carry the language `config`.
 
 ## Output
 

@@ -47,6 +47,9 @@ type Options struct {
 	// pyIndex is the project symbol table for the Python detector, built
 	// by DirWithOptions (cgo builds only).
 	pyIndex *treesitter.PyIndex
+	// helmCharts holds the directories (as walked) that contain a Chart.yaml.
+	// The config detector skips Go template files (.tpl, .tmpl) below them.
+	helmCharts map[string]bool
 }
 
 // ParseLanguages normalises a --lang value such as "java,ts" into canonical
@@ -155,6 +158,7 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 		opts.pyIndex = buildPyIndex(root)
 	}
 	var out []finding.Finding
+	opts.helmCharts = map[string]bool{}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -166,6 +170,9 @@ func DirWithOptions(root string, loaded []rules.Rule, opts Options) ([]finding.F
 					opts.Coverage.Add(coverage.SkippedDirectory, d.Name(), rel, detail)
 				}
 				return filepath.SkipDir
+			}
+			if fi, err := os.Lstat(filepath.Join(path, "Chart.yaml")); err == nil && fi.Mode().IsRegular() {
+				opts.helmCharts[path] = true
 			}
 			return nil
 		}
@@ -251,6 +258,13 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 	rel := filepath.ToSlash(path)
 	if root != "" {
 		rel = relPath(root, path)
+	}
+	if runConfig && lang == "" && opts.inHelmChart(path) && isGoTemplate(path) {
+		// A Helm chart template (templates/_helpers.tpl and the like) is Go
+		// template source rendered by Helm, not a TLS or SSH config. Its
+		// rendered output is what pqcscope-infra checks.
+		runConfig = false
+		opts.Coverage.File(coverage.UnsupportedFile, rel, 0, "Helm chart template (.tpl/.tmpl inside a directory with Chart.yaml); the config detector does not read Go templates")
 	}
 	// A file of an unsupported language or format is listed even when the
 	// config detector reads it (a shell script with openssl -groups, a YAML
@@ -718,4 +732,31 @@ func buildPyIndex(root string) *treesitter.PyIndex {
 		ix.AddWrappers(f.rel, f.body)
 	}
 	return ix
+}
+
+// isGoTemplate reports whether path is a Go text/template file as Helm uses
+// them (.tpl, .tmpl).
+func isGoTemplate(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".tpl", ".tmpl":
+		return true
+	}
+	return false
+}
+
+// inHelmChart reports whether path is below a directory holding Chart.yaml.
+func (o Options) inHelmChart(path string) bool {
+	if len(o.helmCharts) == 0 {
+		return false
+	}
+	for dir := filepath.Dir(path); ; {
+		if o.helmCharts[dir] {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
 }
