@@ -40,6 +40,13 @@ type Finding struct {
 	// moves it to another line. Empty until AssignIDs has run.
 	ID string
 
+	// Waived is set by a waiver file (--waivers) that accepts this finding by
+	// its ID. A waived finding is still reported but does not trip --fail-on.
+	Waived bool
+	// WaiverReason is the reason given in the waiver file.
+	WaiverReason string
+	// WaiverExpires is the waiver's last day (YYYY-MM-DD), or empty.
+	WaiverExpires string
 	// BaselineState is set by the pull-request ratchet (--baseline):
 	// BaselineNew for a finding the baseline report does not have,
 	// BaselineUnchanged for one it has. Empty when no baseline was given.

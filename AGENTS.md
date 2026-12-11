@@ -47,6 +47,7 @@ The Action has no `lang` input; it always scans every language the CLI supports.
 | `output` | `pqcscope.sarif` | Report file path |
 | `baseline` | _(empty)_ | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text). Findings already in it do not trip `fail-on` |
 | `baseline-ref` | _(empty)_ | Pull-request ratchet: a commit or ref to scan as the baseline, in a temporary git worktree. Do not combine with `baseline` |
+| `waivers` | _(empty)_ | Optional YAML waiver file that accepts known findings by ID (see the README, section "Waivers"). Waived findings do not trip `fail-on` |
 | `rules-dir` | _(empty)_ | Optional extra YAML rule packs |
 | `go-version` | `1.24` | Go toolchain used to build pqcscope |
 
@@ -230,6 +231,7 @@ Flags (from the CLI):
 | `--lang` | Only these languages, comma-separated or repeated: `java`, `python`, `go`, `node`, `rust`, `config`. Default: all |
 | `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings already in it are marked `unchanged` and do not trip `--fail-on` |
 | `--validate` | Check a `cbom` or `sarif` report against the embedded CycloneDX 1.7 / SARIF 2.1.0 schemas before writing it (offline); exit `1` if it does not conform |
+| `--waivers` | YAML waiver file (`waivers:` list of `id`, `reason`, optional `expires` YYYY-MM-DD). Waived findings are reported as waived and do not trip `--fail-on`; expired or unmatched waivers print a warning |
 | `--rules-dir` | Additional YAML rule packs |
 
 Aliases such as `py`, `golang`, `rs`, `js`/`ts`, and `conf` are accepted. The CLI `--lang` help text currently omits `config`; `config` is valid and is documented in the README.
@@ -247,8 +249,11 @@ The document is SARIF 2.1.0 (`version`, `$schema`). Read `runs[0].results[]`:
 - `message.text`
 - `locations[].physicalLocation.artifactLocation.uri`, `region.startLine` / `startColumn`, and `region.snippet.text`. The `uri` is relative to the root of the Git repository around the scanned path, which is how GitHub code scanning reads it: a scan of `services` reports `services/api/keys.go`. Outside a repository it is relative to the scanned path. The text report and the CBOM always use the scanned path.
 - `baselineState` — `new` or `unchanged`, only when the scan ran with `--baseline`
+- `suppressions` — present only for a finding accepted by `--waivers`: `kind: external`, `status: accepted`, `justification` (the waiver reason)
 - `partialFingerprints["pqcscopeFindingId/v1"]` — the stable finding ID (16 hex digits). The same finding gets the same ID across runs and when unrelated code moves it to another line. See the README, section "Stable finding IDs"
 - `properties` (when a detector classified an algorithm): `algorithm`, `api`, `verdict`, `category`, `oid`
+
+Run-level: `runs[0].invocations[0].toolExecutionNotifications[]` lists what the scan could not assess (unsupported languages and lockfile formats, certificate and key files, skipped directories, files too large or binary, syntax errors, and tree-sitter detectors disabled in a build without cgo), and `runs[0].properties.notAssessed` has the same list as data. See the README, section "Not assessed".
 
 Rule-level `properties` also include `severity`, `priority`, `primitive`, `quantum`, `oid`, and `remediation`.
 
@@ -260,15 +265,18 @@ The document has `bomFormat: CycloneDX` and `specVersion: "1.7"`. Each finding i
 - `cryptoProperties.assetType` (`algorithm`), `cryptoProperties.oid`, and `cryptoProperties.algorithmProperties` (`primitive`, `parameterSetIdentifier`, `executionEnvironment`)
 - custom `properties[]` (present when a verdict was set): `pqcscope:verdict`, `pqcscope:category`, `pqcscope:severity`, `pqcscope:quantum` (for example `vulnerable` or `safe`), `pqcscope:location` (`file:line`), and `pqcscope:api`
 
+`metadata.properties` carries the "Not assessed" list: `pqcscope:not-assessed-count` and one `pqcscope:not-assessed` property per item, its value the item as JSON.
+
 There is no CycloneDX `quantumSafety` object in this output. Every algorithm component includes an OID; a finding without an OID is not emitted.
 
 ### Triage (for an agent)
 
-1. Start with `pqcscope scan .` (text). Use SARIF or CBOM when you need machine-readable fields.
+1. Start with `pqcscope scan .` (text). Use SARIF or CBOM when you need machine-readable fields. Read the `Not assessed` section at the end before calling a repository clean: it lists languages, files and detectors the scan did not cover.
 2. Work critical and high first. Key-exchange / harvest-now-decrypt-later findings outrank signatures. ECDSA P-256 is escalated to severity `critical`.
 3. For each result, open the file and line, read the snippet, and confirm the API is really in use (not a comment, string, or test fixture).
 4. Map the algorithm to a migration in section 5. Do not invent library APIs or version gates; record unknown rather than guessing.
-5. Prefer a missed call over a noisy change. Do not open a fix pull request unless the user asked. The scanner already skips `.git`, `node_modules`, `vendor`, `target`, `dist`, `build`, and `.idea`.
+5. To accept a finding that will not be fixed now, add its ID to a waiver file with a reason and an expiry date and pass `--waivers` (Action input `waivers`); do not delete or edit the code just to silence it.
+6. Prefer a missed call over a noisy change. Do not open a fix pull request unless the user asked. The scanner already skips `.git`, `node_modules`, `vendor`, `target`, `dist`, `build`, and `.idea`.
 
 ## 4. Languages
 

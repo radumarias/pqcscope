@@ -82,6 +82,7 @@ pqcscope version
 | `--path-class` | Override the path class: `glob=class`, class is `product`, `test`, `vendor` or `docs`; repeatable. See [Path classes](#path-classes-product-test-vendor-docs) |
 | `--baseline` | Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text); findings already in it do not trip `--fail-on`. See [Pull-request ratchet](#pull-request-ratchet---baseline) |
 | `--validate` | Check a `cbom` or `sarif` report against the embedded CycloneDX 1.7 / SARIF 2.1.0 JSON schemas before writing it; exit `1` if it does not conform |
+| `--waivers` | YAML waiver file: accept known findings by ID, with a reason and optional expiry; waived findings do not trip `--fail-on`. See [Waivers](#waivers---waivers) |
 | `--rules-dir` | Load additional YAML rule packs from this directory |
 | `--lang` | Only scan these languages (`java`, `python`, `go`, `node`, `rust`, `config`); comma-separated or repeated. Default: all |
 
@@ -115,7 +116,7 @@ Where the class is recorded: the text report adds a `path class:` line to every 
 
 ### Stable finding IDs
 
-Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and the planned waivers (suppress a specific finding) are keyed on.
+Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and [waivers](#waivers---waivers) (accept a specific finding) are keyed on.
 
 - **Where it appears:** SARIF `results[].partialFingerprints["pqcscopeFindingId/v1"]` (the key GitHub code scanning uses to match alerts across runs), an `id:` line in the text report, and the CBOM component property `pqcscope:finding-id`.
 - **What is hashed** (SHA-256, first 16 hex digits): the scheme version, the rule ID, the repository-relative path, the algorithm, the API, the library, the matched line with whitespace collapsed, and an occurrence index.
@@ -142,6 +143,29 @@ pqcscope scan . --fail-on high --baseline base.sarif
 - **Without `--baseline`** nothing is marked and the gate is unchanged.
 
 The GitHub Action takes `baseline` (a report file) or `baseline-ref` (a commit to scan as the baseline in a temporary git worktree). See [AGENTS.md, section 1](AGENTS.md#pull-request-ratchet) for a workflow.
+### Waivers (--waivers)
+
+A waiver accepts one known finding by its [stable ID](#stable-finding-ids), with a reason and an optional expiry date. Waived findings are still reported, marked as waived, but never trip `--fail-on`.
+
+```yaml
+# .pqcscope-waivers.yml
+waivers:
+  - id: 3f9c2a41b7d05e88          # SARIF partialFingerprints["pqcscopeFindingId/v1"], text "id:", CBOM pqcscope:finding-id
+    reason: Legacy RSA-2048 in the export tool; replacement tracked in PQC-12
+    expires: 2027-06-30          # optional, YYYY-MM-DD; applies through that day (UTC)
+  - id: 0a1b2c3d4e5f6a7b
+    reason: Interop test vector, not used in production
+```
+
+```bash
+pqcscope scan . --fail-on high --waivers .pqcscope-waivers.yml
+```
+
+- **Validation:** `id` must be 16 lowercase hex digits, `reason` is required, `expires` must be a date, an ID may appear once, and unknown keys are rejected (so a typo such as `expire:` cannot make a waiver permanent). An invalid file is an error (exit 1).
+- **Expiry:** after its `expires` day the waiver no longer applies; the finding counts again and pqcscope prints a warning on stderr.
+- **Stale waivers:** a waiver that matches no finding (the code was fixed, or the matched line changed and with it the ID) gets a warning on stderr, so the file can be cleaned up.
+- **Marking:** SARIF results get `suppressions: [{"kind": "external", "status": "accepted", "justification": <reason>}]` plus `properties.waived` and `properties.waiverExpires`; CBOM components get `pqcscope:waived`, `pqcscope:waiver-reason` and `pqcscope:waiver-expires`; the text report adds a `waived: <reason>` line per finding and a `(N waived)` count.
+- The waiver file is opt-in: without `--waivers` nothing is read or marked. The GitHub Action takes it as the `waivers` input.
 
 ### Tree-sitter layer (Rust, Go, Java, Python, Node)
 
@@ -212,6 +236,26 @@ Private-key material is never written into reports.
 
 The official CycloneDX 1.7 and SARIF 2.1.0 JSON schemas are embedded in the binary (`internal/report/schema/schemas/`, origin and licenses in its README). `pqcscope scan --format cbom|sarif --validate` checks the report against them before writing it, offline, and exits `1` if it does not conform. The test suite validates the fixture reports the same way. CBOM `serialNumber` is a random RFC 4122 version 4 UUID URN, as the schema requires.
 
+### Not assessed
+
+Every report ends with what the scan could **not** cover, so a short or empty finding list is not mistaken for a clean repository. Entries are grouped; per-file entries name the file.
+
+| Reason | What it means |
+| --- | --- |
+| `detector-disabled` | Built without cgo: the tree-sitter detector for that language is not compiled in, and only the fallback ran (the pure-Go lexer for Java, the YAML substring rules for Rust, Go, Python and Node). One entry per language, with the file count |
+| `parse-error` | The file has a syntax error (first error line given). The detectors still ran, but code in the broken region may be missed |
+| `too-large` | A source file over 2 MiB, or a lockfile over 16 MiB, was not read |
+| `binary` | A file with a supported extension contains NUL bytes and was not read as source |
+| `unsupported-language` | Source in a language pqcscope does not scan yet (PHP, Kotlin, Swift, Ruby, C#, C/C++, Scala, shell and others), per language |
+| `unsupported-file` | Dependency manifests and lockfiles of formats not read yet (`pnpm-lock.yaml`, Maven, Gradle, Composer, Bundler, SwiftPM, NuGet, ...) and certificate or key files (certificate inventory is not covered yet), per format |
+| `language-not-selected` | Files of a supported language that `--lang` left out |
+| `skipped-directory` | `node_modules`, `vendor`, `target`, `dist` and `build` directories, which the walk does not enter (`.git` and `.idea` are skipped silently) |
+| `symlink` | Symbolic links, which the walk does not follow |
+
+Files that are not code or a known format (images, Markdown, JSON data and so on) are not listed.
+
+Where it appears: the text report ends with a `Not assessed (N)` section; SARIF has one `runs[0].invocations[0].toolExecutionNotifications[]` entry per item (`descriptor.id` `pqcscope/not-assessed/<reason>`, level `warning` for `detector-disabled` and `parse-error`, otherwise `note`, with the file as a location for per-file entries) and the same list as structured data in `runs[0].properties.notAssessed`; the CBOM has `metadata.properties` `pqcscope:not-assessed-count` and one `pqcscope:not-assessed` property per item whose value is the entry as JSON (`reason`, `subject`, `count`, `examples`, `detail`, `path`, `line`). Not-assessed items never affect `--fail-on`.
+
 ## Roadmap
 
 **v0.1 (weeks 1–5, plan of record):** Java, Python, Go, Node/TypeScript, and Rust, including lockfiles, committed certificates and keys, TLS and JWT-in-code rules, CycloneDX 1.7 + SARIF + Markdown/text output, and a GitHub Action that can upload SARIF.
@@ -222,7 +266,7 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), `waivers` (a waiver file), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
 
 The Action builds inside its own directory, so the calling repository needs no Go code, and it caches that build apart from the caller's Go caches. It leaves the Go it installs first on `PATH` for the rest of the job, so run it in its own job if other steps need a different Go.
 

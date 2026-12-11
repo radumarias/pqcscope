@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/severity"
 )
@@ -26,6 +27,29 @@ var priorityOrder = map[string]int{
 
 // Render writes a human-readable prioritized finding list.
 func Render(findings []finding.Finding) []byte {
+	return RenderReport(findings, nil)
+}
+
+// RenderReport is Render followed by a "Not assessed" section listing what
+// the scan could not cover. With no entries it is the same as Render.
+func RenderReport(findings []finding.Finding, notAssessed []coverage.Entry) []byte {
+	out := renderFindings(findings)
+	if len(notAssessed) == 0 {
+		return out
+	}
+	var b strings.Builder
+	b.Write(out)
+	if len(findings) == 0 {
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "Not assessed (%d), what this scan could not cover:\n", len(notAssessed))
+	for _, e := range notAssessed {
+		fmt.Fprintf(&b, "- %s\n", coverage.Summary(e))
+	}
+	return []byte(b.String())
+}
+
+func renderFindings(findings []finding.Finding) []byte {
 	var b strings.Builder
 	if len(findings) == 0 {
 		b.WriteString("pqcscope: no findings\n")
@@ -62,7 +86,17 @@ func Render(findings []finding.Finding) []byte {
 	if withBaseline {
 		baselineNote = fmt.Sprintf(" (%d new, %d in the baseline)", newCount, len(sorted)-newCount)
 	}
-	fmt.Fprintf(&b, "pqcscope: %d finding(s)%s, HNDL key exchange ranked above signatures\n\n", len(sorted), baselineNote)
+	waivedNote := ""
+	waived := 0
+	for _, f := range sorted {
+		if f.Waived {
+			waived++
+		}
+	}
+	if waived > 0 {
+		waivedNote = fmt.Sprintf(" (%d waived)", waived)
+	}
+	fmt.Fprintf(&b, "pqcscope: %d finding(s)%s%s, HNDL key exchange ranked above signatures\n\n", len(sorted), baselineNote, waivedNote)
 	for i, f := range sorted {
 		title := f.Title
 		if title == "" {
@@ -85,6 +119,13 @@ func Render(findings []finding.Finding) []byte {
 			b.WriteString("   baseline: unchanged (already in the baseline; does not trip --fail-on)\n")
 		case finding.BaselineNew:
 			b.WriteString("   baseline: new\n")
+		}
+		if f.Waived {
+			until := ""
+			if f.WaiverExpires != "" {
+				until = " until " + f.WaiverExpires
+			}
+			fmt.Fprintf(&b, "   waived%s: %s (does not trip --fail-on)\n", until, collapseSpace(f.WaiverReason))
 		}
 		if !f.IsProduct() {
 			fmt.Fprintf(&b, "   path class: %s (does not trip --fail-on unless --fail-on-include-nonproduct)\n", f.PathClass)

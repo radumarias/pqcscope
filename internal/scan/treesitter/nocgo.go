@@ -25,6 +25,9 @@ func AnalyzePython(path string, src []byte) []finding.Finding { return nil }
 // AnalyzeNode is a no-op without cgo.
 func AnalyzeNode(path string, src []byte) []finding.Finding { return nil }
 
+// SyntaxErrorLine always returns 0 without cgo: there is no parser.
+func SyntaxErrorLine(lang, path string, src []byte) int { return 0 }
+
 // AnalyzePythonProject is a no-op without cgo.
 func AnalyzePythonProject(path string, src []byte, ix *PyIndex) []finding.Finding { return nil }
 
