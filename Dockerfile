@@ -19,7 +19,17 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN go build -trimpath -ldflags="-s -w" -o /out/pqcscope ./cmd/pqcscope
+# Stamped into "pqcscope version". docker.yml passes the tag (or the branch
+# and short sha), the commit and the build time; a plain docker build keeps
+# the 0.0.0-dev default.
+ARG VERSION=0.0.0-dev
+ARG COMMIT=
+ARG DATE=
+RUN go build -trimpath -ldflags="-s -w \
+      -X github.com/radumarias/pqcscope/internal/version.Version=${VERSION} \
+      -X github.com/radumarias/pqcscope/internal/version.Commit=${COMMIT} \
+      -X github.com/radumarias/pqcscope/internal/version.Date=${DATE}" \
+      -o /out/pqcscope ./cmd/pqcscope
 
 FROM debian:bookworm-slim
 # The binary links glibc only. ca-certificates is not needed: the scan path
