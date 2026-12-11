@@ -142,7 +142,7 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().StringVar(&failOn, "fail-on", "none", "Exit 2 if findings are at or above this severity (low, medium, high); none never exits 2")
 	cmd.Flags().BoolVar(&failOnIncludeNonProduct, "fail-on-include-nonproduct", false, "Also let findings in test, vendor and docs paths trip --fail-on (default: only product paths do)")
 	cmd.Flags().StringArrayVar(&pathClasses, "path-class", nil, "Override the path class: glob=class, class is product, test, vendor or docs (repeatable; first match wins), e.g. 'integration/**=test'")
-	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust, php, config); comma-separated or repeated. Default: all")
+	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust, php, kotlin, config); comma-separated or repeated. Default: all")
 	cmd.Flags().StringVar(&basePath, "baseline", "", "Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings whose ID is in it are marked unchanged and do not trip --fail-on")
 	cmd.Flags().BoolVar(&validate, "validate", false, "Check a cbom or sarif report against the embedded CycloneDX 1.7 / SARIF 2.1.0 JSON schemas before writing it; exit 1 if it does not conform")
 	cmd.Flags().StringVar(&waivers, "waivers", "", "YAML waiver file that accepts known findings by ID (id, reason, optional expires YYYY-MM-DD); waived findings are reported as waived and do not trip --fail-on")

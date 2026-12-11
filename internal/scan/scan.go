@@ -18,6 +18,7 @@ import (
 	"github.com/radumarias/pqcscope/internal/rules"
 	configdetect "github.com/radumarias/pqcscope/internal/scan/config"
 	javadetect "github.com/radumarias/pqcscope/internal/scan/java"
+	ktdetect "github.com/radumarias/pqcscope/internal/scan/kotlin"
 	phpdetect "github.com/radumarias/pqcscope/internal/scan/php"
 	"github.com/radumarias/pqcscope/internal/scan/treesitter"
 )
@@ -75,6 +76,8 @@ func ParseLanguages(values []string) ([]string, error) {
 				p = "python"
 			case "rs":
 				p = "rust"
+			case "kt", "kts":
+				p = "kotlin"
 			}
 			known := false
 			for _, l := range Languages() {
@@ -348,6 +351,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		}
 	case "php":
 		lf = phpdetect.Analyze(rel, body)
+	case "kotlin":
+		lf = ktdetect.Analyze(rel, body)
 	}
 	if runConfig && lang == "go" {
 		lf = dropConfigDuplicates(lf, out)
@@ -486,6 +491,8 @@ func languageFor(path string) string {
 		return "rust"
 	case ".php":
 		return "php"
+	case ".kt", ".kts":
+		return "kotlin"
 	default:
 		return ""
 	}
@@ -592,12 +599,12 @@ func firstNonEmpty(values ...string) string {
 
 // Languages scanned ("config" is the TLS/SSH configuration detector). Used by tests and help text.
 func Languages() []string {
-	return []string{"java", "python", "go", "node", "rust", "php", "config"}
+	return []string{"java", "python", "go", "node", "rust", "php", "kotlin", "config"}
 }
 
 // pureGoLanguages are detected by the pure-Go lexer detectors
 // (internal/scan/lexdetect), which run the same with and without cgo.
-var pureGoLanguages = map[string]bool{"php": true}
+var pureGoLanguages = map[string]bool{"php": true, "kotlin": true}
 
 // maxLockBytes is the size limit for a Cargo.lock; lockfiles of large
 // workspaces are bigger than ordinary sources.

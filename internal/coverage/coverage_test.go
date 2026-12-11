@@ -58,7 +58,6 @@ func TestCollectorAggregatesAndOrders(t *testing.T) {
 func TestUnsupported(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
-		"app/Main.kt":        "kotlin",
 		"lib/app.rb":         "ruby",
 		"ios/App.swift":      "swift",
 		"web/pnpm-lock.yaml": "pnpm-lock.yaml",
