@@ -58,9 +58,12 @@ func fillFromBuildInfo(read func() (*debug.BuildInfo, bool)) {
 func String() string {
 	var extra []string
 	if Commit != "" {
-		c := Commit
-		if len(c) > 12 && !strings.HasSuffix(c, "-dirty") {
+		c, suffix := strings.CutSuffix(Commit, "-dirty")
+		if len(c) > 12 {
 			c = c[:12]
+		}
+		if suffix {
+			c += "-dirty"
 		}
 		extra = append(extra, "commit "+c)
 	}
