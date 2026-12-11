@@ -293,9 +293,11 @@ On `main` today:
 
 - **PHP** — pure-Go lexer detector (no cgo needed) for `.php`: the OpenSSL extension, `md5`/`sha1`/`hash`, mcrypt constants, libsodium, phpseclib, firebase/php-jwt and lcobucci/jwt. Rule IDs `php-*`. Composer files are not read yet.
 
+- **Kotlin** — pure-Go (no cgo needed) for `.kt`/`.kts`: the Java detector's JCA, Bouncy Castle and JWT rules (rule IDs `java-*`, language `kotlin`), plus constructor calls without `new` (`kotlin-key-spec`) and Android `KeyProperties` constants (`kotlin-android-keystore`).
+
 Not covered yet: other lockfile formats (for example `pnpm-lock.yaml`), certificate inventory, and languages outside this list. The README describes each detector in detail.
 
-Planned: Kotlin and Swift.
+Planned: Swift.
 
 ## 5. Recommended migration mapping
 

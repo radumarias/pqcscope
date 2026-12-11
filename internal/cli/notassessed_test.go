@@ -17,8 +17,8 @@ func notAssessedRepo(t *testing.T) string {
 	return repoWith(t, map[string]string{
 		"main.go":                 rsaGo,
 		"broken.go":               "package x\n\nfunc (\n",
-		"android/App.kt":          "fun main() {}\n",
-		"android/Other.kt":        "fun other() {}\n",
+		"scripts/app.rb":          "puts 1\n",
+		"scripts/other.rb":        "puts 2\n",
 		"web/pnpm-lock.yaml":      "lockfileVersion: '9.0'\n",
 		"certs/server.pem":        "not really a cert\n",
 		"web/node_modules/x/i.js": "require('crypto')\n",
@@ -32,7 +32,7 @@ func TestNotAssessedText(t *testing.T) {
 	out := scanAll(t, notAssessedRepo(t))
 	wants := []string{
 		"Not assessed (",
-		"unsupported-language: kotlin, 2 files",
+		"unsupported-language: ruby, 2 files",
 		"unsupported-file: pnpm-lock.yaml, 1 file (e.g. web/pnpm-lock.yaml)",
 		"unsupported-file: certificate or key, 1 file (e.g. certs/server.pem)",
 		"skipped-directory: node_modules, 1 directory (e.g. web/node_modules)",
@@ -119,7 +119,7 @@ func TestNotAssessedSARIF(t *testing.T) {
 	}
 	found := false
 	for _, e := range run.Properties.NotAssessed {
-		if e.Reason == "unsupported-language" && e.Subject == "kotlin" && e.Count == 2 {
+		if e.Reason == "unsupported-language" && e.Subject == "ruby" && e.Count == 2 {
 			found = true
 		}
 	}
@@ -148,7 +148,7 @@ func TestNotAssessedCBOM(t *testing.T) {
 			if err := json.Unmarshal([]byte(p.Value), &e); err != nil {
 				t.Fatalf("value %q: %v", p.Value, err)
 			}
-			if e.Reason == "unsupported-language" && e.Subject == "kotlin" {
+			if e.Reason == "unsupported-language" && e.Subject == "ruby" {
 				kotlin = true
 			}
 		}

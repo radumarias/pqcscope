@@ -18,7 +18,7 @@ pqcscope is a SonarQube-free command-line scanner that inventories quantum-vulne
 >
 > <sub>Works with:</sub> <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Claude.ai" src="https://img.shields.io/badge/Claude.ai-D97757?style=flat-square&logo=claude&logoColor=white"> <img alt="Cursor" src="https://img.shields.io/badge/Cursor-000000?style=flat-square&logo=cursor&logoColor=white"> <img alt="GitHub Copilot" src="https://img.shields.io/badge/GitHub_Copilot-24292F?style=flat-square&logo=githubcopilot&logoColor=white"> <img alt="Codex" src="https://img.shields.io/badge/Codex-10A37F?style=flat-square&logo=openai&logoColor=white">
 
-**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go, Java, Python and Node/TypeScript are scanned by a tree-sitter layer (plus the Java lexer fallback, the Python and Node YAML fallbacks without cgo, and the config detector). PHP is scanned by a pure-Go lexer detector. Python `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list, as `Cargo.lock` is for Rust and `package-lock.json` / `yarn.lock` / `package.json` are for Node. Other lockfile formats and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
+**Status: pre-alpha.** The CLI compiles and tests pass. Rust, Go, Java, Python and Node/TypeScript are scanned by a tree-sitter layer (plus the Java lexer fallback, the Python and Node YAML fallbacks without cgo, and the config detector). PHP and Kotlin are scanned by pure-Go lexer detectors. Python `requirements*.txt`, `Pipfile.lock`, `poetry.lock`, `uv.lock` and `pyproject.toml` are matched against a curated package list, as `Cargo.lock` is for Rust and `package-lock.json` / `yarn.lock` / `package.json` are for Node. Other lockfile formats and certificate inventory are not implemented yet. Do not use this in production CI and treat every finding as unverified.
 
 A week-1 benchmark (6 December 2026) of existing tools on 35 labelled fixtures caught about 8–10 findings. None detected Rust source APIs, and most CycloneDX documents failed schema checks because algorithm OIDs were missing. pqcscope aims to close that gap.
 
@@ -225,6 +225,10 @@ The verdict, category and API are carried into the text report, SARIF result pro
 
 Only string-literal and constant arguments are resolved; a variable algorithm name is not followed. Method calls that share a name with a global function (`$cache->hash('md5')`) are not reported. `composer.json` / `composer.lock` are not read yet.
 
+### Kotlin detector
+
+`.kt` and `.kts` files go through the pure-Go Java detector first: Kotlin calls the same JCA/JCE, Bouncy Castle and JWT APIs, so those findings keep their `java-*` rule IDs, with the language `kotlin`. The Kotlin detector then adds what Kotlin syntax hides from it: constructors without `new` (`ECGenParameterSpec("secp256r1")`, `RSAKeyGenParameterSpec(1024, ...)`, `NamedParameterSpec("X25519")`) as `kotlin-key-spec`, and Android Keystore `KeyProperties` constants (`KEY_ALGORITHM_RSA`/`EC`/`XDH`/`3DES`, `DIGEST_MD5`/`SHA1`, `BLOCK_MODE_ECB`) as `kotlin-android-keystore`. It runs with and without cgo. Gradle files are not read yet.
+
 ### Config detector: hybrid PQ key exchange disabled or omitted
 
 `pqcscope scan --lang config <path>` (also part of the default scan) looks for settings that switch off or leave out hybrid post-quantum key exchange. OpenSSL 3.5+, Go 1.24+, current JDKs and OpenSSH 9.0+ negotiate hybrids such as `X25519MLKEM768` or `mlkem768x25519-sha256` by default, so an explicit list without a hybrid group turns them off. Findings use verdict `broken`, category `quantum-vulnerable`, severity `high`, priority `key-exchange` (harvest-now-decrypt-later), and the message "hybrid PQ key exchange disabled/omitted: ... add X25519MLKEM768".
@@ -277,7 +281,7 @@ Every report ends with what the scan could **not** cover, so a short or empty fi
 | `parse-error` | The file has a syntax error (first error line given). The detectors still ran, but code in the broken region may be missed |
 | `too-large` | A source file over 2 MiB, or a lockfile over 16 MiB, was not read |
 | `binary` | A file with a supported extension contains NUL bytes and was not read as source |
-| `unsupported-language` | Source in a language pqcscope does not scan yet (Kotlin, Swift, Ruby, C#, C/C++, Scala, shell and others), per language |
+| `unsupported-language` | Source in a language pqcscope does not scan yet (Swift, Ruby, C#, C/C++, Scala, shell and others), per language |
 | `unsupported-file` | Dependency manifests and lockfiles of formats not read yet (`pnpm-lock.yaml`, Maven, Gradle, Composer, Bundler, SwiftPM, NuGet, ...) and certificate or key files (certificate inventory is not covered yet), per format |
 | `language-not-selected` | Files of a supported language that `--lang` left out |
 | `skipped-directory` | `node_modules`, `vendor`, `target`, `dist` and `build` directories, which the walk does not enter (`.git` and `.idea` are skipped silently) |
