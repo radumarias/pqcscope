@@ -95,6 +95,33 @@ jobs:
           jq -e '[.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri]
             | length > 0 and all(startswith("testdata/fixtures/"))' reports/pqcscope.sarif
 
+      # The ratchet: against a baseline of the same tree nothing is new, so even
+      # fail-on low passes. One run scans baseline-ref in a worktree, the other
+      # reads the SARIF written above.
+      - name: Ratchet against baseline-ref
+        uses: ./pqcscope
+        with:
+          path: pqcscope/testdata/fixtures
+          format: sarif
+          output: reports/ratchet-ref.sarif
+          fail-on: low
+          baseline-ref: HEAD
+
+      - name: Ratchet against a baseline file
+        uses: ./pqcscope
+        with:
+          path: pqcscope/testdata/fixtures
+          format: text
+          output: reports/ratchet-file.txt
+          fail-on: low
+          baseline: reports/pqcscope.sarif
+
+      - name: Check the ratchet reports
+        run: |
+          jq -e '[.runs[0].results[].baselineState] | length > 0 and all(. == "unchanged")' reports/ratchet-ref.sarif
+          grep -q 'baseline: unchanged' reports/ratchet-file.txt
+          if grep -q 'baseline: new' reports/ratchet-file.txt; then exit 1; fi
+
       # GitHub's upload-sarif action rejects a file that fails this schema.
       - name: Validate the SARIF against the 2.1.0 schema
         if: runner.os == 'Linux'

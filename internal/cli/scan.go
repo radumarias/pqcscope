@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/radumarias/pqcscope/internal/baseline"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/pathclass"
 	"github.com/radumarias/pqcscope/internal/report/cbom"
@@ -31,6 +32,7 @@ func newScanCmd() *cobra.Command {
 		failOn   string
 		rulesDir string
 		langs    []string
+		basePath string
 
 		failOnIncludeNonProduct bool
 		pathClasses             []string
@@ -66,6 +68,13 @@ func newScanCmd() *cobra.Command {
 			}
 			pathclass.Classifier{Overrides: overrides}.Tag(result)
 			finding.AssignIDs(result, repoRelativeDir(args[0]))
+			if basePath != "" {
+				set, err := baseline.Load(basePath)
+				if err != nil {
+					return fmt.Errorf("--baseline: %w", err)
+				}
+				baseline.Apply(result, set)
+			}
 
 			body, err := render(format, args[0], result)
 			if err != nil {
@@ -84,12 +93,20 @@ func newScanCmd() *cobra.Command {
 			}
 			// By default only product-path findings trip the gate; test, vendor
 			// and docs findings are still reported and tagged.
-			var keep func(finding.Finding) bool
-			if !failOnIncludeNonProduct {
-				keep = finding.Finding.IsProduct
+			// With --baseline, findings already in the baseline do not trip it
+			// either: a pull request fails only on findings it introduces.
+			keep := func(f finding.Finding) bool {
+				if f.InBaseline() {
+					return false
+				}
+				return failOnIncludeNonProduct || f.IsProduct()
 			}
 			if finding.MaxSeverityWhere(result, keep) >= threshold && threshold > severity.Info {
-				return &ExitError{Code: 2, Message: fmt.Sprintf("findings at or above %s", strings.ToLower(failOn))}
+				what := "findings"
+				if basePath != "" {
+					what = "new findings (not in the baseline)"
+				}
+				return &ExitError{Code: 2, Message: fmt.Sprintf("%s at or above %s", what, strings.ToLower(failOn))}
 			}
 			return nil
 		},
@@ -100,6 +117,7 @@ func newScanCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&failOnIncludeNonProduct, "fail-on-include-nonproduct", false, "Also let findings in test, vendor and docs paths trip --fail-on (default: only product paths do)")
 	cmd.Flags().StringArrayVar(&pathClasses, "path-class", nil, "Override the path class: glob=class, class is product, test, vendor or docs (repeatable; first match wins), e.g. 'integration/**=test'")
 	cmd.Flags().StringSliceVar(&langs, "lang", nil, "Only scan these languages (java, python, go, node, rust); comma-separated or repeated. Default: all")
+	cmd.Flags().StringVar(&basePath, "baseline", "", "Pull-request ratchet: an earlier pqcscope report (SARIF, CBOM or text) of the base ref; findings whose ID is in it are marked unchanged and do not trip --fail-on")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "Load additional YAML rule packs from this directory")
 	return cmd
 }
