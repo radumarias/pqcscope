@@ -59,7 +59,6 @@ func TestUnsupported(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
 		"lib/app.rb":         "ruby",
-		"ios/App.swift":      "swift",
 		"web/pnpm-lock.yaml": "pnpm-lock.yaml",
 		"pom.xml":            "Maven pom.xml",
 		"certs/server.PEM":   "certificate or key",

@@ -295,9 +295,10 @@ On `main` today:
 
 - **Kotlin** — pure-Go (no cgo needed) for `.kt`/`.kts`: the Java detector's JCA, Bouncy Castle and JWT rules (rule IDs `java-*`, language `kotlin`), plus constructor calls without `new` (`kotlin-key-spec`) and Android `KeyProperties` constants (`kotlin-android-keystore`).
 
+- **Swift** — pure-Go (no cgo needed) for `.swift`: CryptoKit, Security framework `SecKey` types and algorithms, CommonCrypto, CryptoSwift and JWTKit/SwiftJWT (rule IDs `swift-*`). SwiftPM files are not read yet.
+
 Not covered yet: other lockfile formats (for example `pnpm-lock.yaml`), certificate inventory, and languages outside this list. The README describes each detector in detail.
 
-Planned: Swift.
 
 ## 5. Recommended migration mapping
 
