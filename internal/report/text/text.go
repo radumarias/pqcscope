@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/severity"
 )
@@ -26,6 +27,29 @@ var priorityOrder = map[string]int{
 
 // Render writes a human-readable prioritized finding list.
 func Render(findings []finding.Finding) []byte {
+	return RenderReport(findings, nil)
+}
+
+// RenderReport is Render followed by a "Not assessed" section listing what
+// the scan could not cover. With no entries it is the same as Render.
+func RenderReport(findings []finding.Finding, notAssessed []coverage.Entry) []byte {
+	out := renderFindings(findings)
+	if len(notAssessed) == 0 {
+		return out
+	}
+	var b strings.Builder
+	b.Write(out)
+	if len(findings) == 0 {
+		b.WriteString("\n")
+	}
+	fmt.Fprintf(&b, "Not assessed (%d), what this scan could not cover:\n", len(notAssessed))
+	for _, e := range notAssessed {
+		fmt.Fprintf(&b, "- %s\n", coverage.Summary(e))
+	}
+	return []byte(b.String())
+}
+
+func renderFindings(findings []finding.Finding) []byte {
 	var b strings.Builder
 	if len(findings) == 0 {
 		b.WriteString("pqcscope: no findings\n")

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 )
 
@@ -18,6 +19,10 @@ type Meta struct {
 	Target      string
 	Timestamp   time.Time
 	Serial      string
+	// NotAssessed is what the scan could not cover. Each entry becomes a
+	// metadata property "pqcscope:not-assessed" whose value is the entry as
+	// JSON; "pqcscope:not-assessed-count" holds the number of entries.
+	NotAssessed []coverage.Entry
 }
 
 // Render encodes findings as a CycloneDX 1.7 CBOM. Every algorithm component
@@ -53,6 +58,16 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				Name:   meta.Target,
 			},
 		},
+	}
+	if len(meta.NotAssessed) > 0 {
+		doc.Metadata.Properties = append(doc.Metadata.Properties, property{Name: "pqcscope:not-assessed-count", Value: fmt.Sprint(len(meta.NotAssessed))})
+		for _, e := range meta.NotAssessed {
+			v, err := json.Marshal(e)
+			if err != nil {
+				return nil, err
+			}
+			doc.Metadata.Properties = append(doc.Metadata.Properties, property{Name: "pqcscope:not-assessed", Value: string(v)})
+		}
 	}
 	for i, f := range findings {
 		if f.OID == "" {
@@ -144,6 +159,8 @@ type metadata struct {
 	Timestamp string    `json:"timestamp"`
 	Tools     tools     `json:"tools"`
 	Component component `json:"component"`
+	// Properties carries the "Not assessed" list (pqcscope:not-assessed).
+	Properties []property `json:"properties,omitempty"`
 }
 
 type tools struct {

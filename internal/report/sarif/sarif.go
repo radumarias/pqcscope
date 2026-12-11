@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/severity"
 )
@@ -22,6 +23,9 @@ type Meta struct {
 	// because GitHub code scanning reads a relative path from the repository
 	// root. Empty leaves the paths relative to the scanned directory.
 	BaseDir string
+	// NotAssessed is what the scan could not cover. It becomes
+	// invocations[0].toolExecutionNotifications and run properties.notAssessed.
+	NotAssessed []coverage.Entry
 }
 
 // Render encodes findings as SARIF 2.1.0.
@@ -118,10 +122,50 @@ func Render(meta Meta, findings []finding.Finding) ([]byte, error) {
 				InformationURI: meta.InformationURI,
 				Rules:          rules,
 			}},
-			Results: results,
+			Results:     results,
+			Invocations: invocations(meta),
+			Properties:  runProperties(meta),
 		}},
 	}
 	return json.MarshalIndent(doc, "", "  ")
+}
+
+// invocations reports each "Not assessed" entry as a tool execution
+// notification (SARIF 2.1.0 section 3.58), the place SARIF has for files a
+// tool could not analyse. Per-file entries carry the file as a location.
+func invocations(meta Meta) []invocation {
+	if len(meta.NotAssessed) == 0 {
+		return nil
+	}
+	inv := invocation{ExecutionSuccessful: true}
+	for _, e := range meta.NotAssessed {
+		n := notification{
+			Level:      "note",
+			Message:    text{Text: coverage.Summary(e)},
+			Descriptor: &descriptorRef{ID: "pqcscope/not-assessed/" + string(e.Reason)},
+		}
+		if e.Reason == coverage.DetectorDisabled || e.Reason == coverage.ParseError {
+			n.Level = "warning"
+		}
+		if e.Path != "" {
+			loc := location{PhysicalLocation: physicalLocation{
+				ArtifactLocation: artifactLocation{URI: path.Join(meta.BaseDir, e.Path)},
+			}}
+			if e.Line > 0 {
+				loc.PhysicalLocation.Region = region{StartLine: e.Line}
+			}
+			n.Locations = []location{loc}
+		}
+		inv.ToolExecutionNotifications = append(inv.ToolExecutionNotifications, n)
+	}
+	return []invocation{inv}
+}
+
+func runProperties(meta Meta) map[string]any {
+	if len(meta.NotAssessed) == 0 {
+		return nil
+	}
+	return map[string]any{"notAssessed": meta.NotAssessed}
 }
 
 func sarifLevel(sev string) string {
@@ -156,8 +200,26 @@ type document struct {
 }
 
 type run struct {
-	Tool    tool          `json:"tool"`
-	Results []sarifResult `json:"results"`
+	Tool        tool           `json:"tool"`
+	Invocations []invocation   `json:"invocations,omitempty"`
+	Results     []sarifResult  `json:"results"`
+	Properties  map[string]any `json:"properties,omitempty"`
+}
+
+type invocation struct {
+	ExecutionSuccessful        bool           `json:"executionSuccessful"`
+	ToolExecutionNotifications []notification `json:"toolExecutionNotifications,omitempty"`
+}
+
+type notification struct {
+	Level      string         `json:"level"`
+	Message    text           `json:"message"`
+	Descriptor *descriptorRef `json:"descriptor,omitempty"`
+	Locations  []location     `json:"locations,omitempty"`
+}
+
+type descriptorRef struct {
+	ID string `json:"id"`
 }
 
 type tool struct {
@@ -215,7 +277,7 @@ type location struct {
 
 type physicalLocation struct {
 	ArtifactLocation artifactLocation `json:"artifactLocation"`
-	Region           region           `json:"region"`
+	Region           region           `json:"region,omitzero"`
 }
 
 type artifactLocation struct {

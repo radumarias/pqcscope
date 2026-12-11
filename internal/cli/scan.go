@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/radumarias/pqcscope/internal/baseline"
+	"github.com/radumarias/pqcscope/internal/coverage"
 	"github.com/radumarias/pqcscope/internal/finding"
 	"github.com/radumarias/pqcscope/internal/pathclass"
 	"github.com/radumarias/pqcscope/internal/report/cbom"
@@ -56,7 +57,8 @@ func newScanCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--lang: %w", err)
 			}
-			result, err := scan.DirWithOptions(args[0], loaded, scan.Options{Languages: selected})
+			cov := &coverage.Collector{}
+			result, err := scan.DirWithOptions(args[0], loaded, scan.Options{Languages: selected, Coverage: cov})
 			if err != nil {
 				return err
 			}
@@ -92,7 +94,7 @@ func newScanCmd() *cobra.Command {
 				}
 			}
 
-			body, err := render(format, args[0], result)
+			body, err := render(format, args[0], result, cov.Entries())
 			if err != nil {
 				return err
 			}
@@ -163,18 +165,19 @@ func checkScanTarget(target string) error {
 	return nil
 }
 
-func render(format, root string, findings []finding.Finding) ([]byte, error) {
+func render(format, root string, findings []finding.Finding, notAssessed []coverage.Entry) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "text", "txt", "md":
-		return text.Render(findings), nil
+		return text.RenderReport(findings, notAssessed), nil
 	case "cbom":
-		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root}, findings)
+		return cbom.Render(cbom.Meta{ToolName: "pqcscope", ToolVersion: version.Version, Target: root, NotAssessed: notAssessed}, findings)
 	case "sarif":
 		return sarif.Render(sarif.Meta{
 			ToolName:       "pqcscope",
 			ToolVersion:    version.Version,
 			InformationURI: "https://github.com/radumarias/pqcscope",
 			BaseDir:        repoRelativeDir(root),
+			NotAssessed:    notAssessed,
 		}, findings)
 	default:
 		return nil, fmt.Errorf("unknown --format %q (want cbom, sarif, or text)", format)
