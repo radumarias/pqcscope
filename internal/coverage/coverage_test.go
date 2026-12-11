@@ -59,7 +59,7 @@ func TestUnsupported(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
 		"app/Main.kt":        "kotlin",
-		"src/index.php":      "php",
+		"lib/app.rb":         "ruby",
 		"ios/App.swift":      "swift",
 		"web/pnpm-lock.yaml": "pnpm-lock.yaml",
 		"pom.xml":            "Maven pom.xml",

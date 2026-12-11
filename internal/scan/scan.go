@@ -18,6 +18,7 @@ import (
 	"github.com/radumarias/pqcscope/internal/rules"
 	configdetect "github.com/radumarias/pqcscope/internal/scan/config"
 	javadetect "github.com/radumarias/pqcscope/internal/scan/java"
+	phpdetect "github.com/radumarias/pqcscope/internal/scan/php"
 	"github.com/radumarias/pqcscope/internal/scan/treesitter"
 )
 
@@ -298,7 +299,7 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		return nil, nil
 	}
 	if runLang && opts.Coverage != nil && !isManifest(path) {
-		if !treesitter.Available {
+		if !treesitter.Available && !pureGoLanguages[lang] {
 			opts.Coverage.Add(coverage.DetectorDisabled, lang, rel, noCgoDetail(lang))
 		} else if line := treesitter.SyntaxErrorLine(lang, path, body); line > 0 {
 			opts.Coverage.File(coverage.ParseError, rel, line, "syntax error; code in the broken region may not be assessed")
@@ -345,6 +346,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		} else {
 			lf = treesitter.AnalyzeRust(rel, body)
 		}
+	case "php":
+		lf = phpdetect.Analyze(rel, body)
 	}
 	if runConfig && lang == "go" {
 		lf = dropConfigDuplicates(lf, out)
@@ -481,6 +484,8 @@ func languageFor(path string) string {
 		return "node"
 	case ".rs":
 		return "rust"
+	case ".php":
+		return "php"
 	default:
 		return ""
 	}
@@ -585,10 +590,14 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// Languages scanned in v0.1 ("config" is the TLS/SSH configuration detector). Used by tests and help text.
+// Languages scanned ("config" is the TLS/SSH configuration detector). Used by tests and help text.
 func Languages() []string {
-	return []string{"java", "python", "go", "node", "rust", "config"}
+	return []string{"java", "python", "go", "node", "rust", "php", "config"}
 }
+
+// pureGoLanguages are detected by the pure-Go lexer detectors
+// (internal/scan/lexdetect), which run the same with and without cgo.
+var pureGoLanguages = map[string]bool{"php": true}
 
 // maxLockBytes is the size limit for a Cargo.lock; lockfiles of large
 // workspaces are bigger than ordinary sources.
