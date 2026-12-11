@@ -1,12 +1,37 @@
 # Copyright 2026 Radu Marias
 # SPDX-License-Identifier: Apache-2.0
 #
-# Example: scan one Git repository as a Kubernetes Job.
+# Example: scan one Git repository as a Kubernetes Job and get the reports out.
 #
-# A generic starting point. Adapt the image, the repository URL and the way the
-# reports leave the pod (here they only go to the log) to the harness you use.
-# The scan itself makes no network calls. Only the init container does, to
-# fetch the code.
+# A generic starting point; it has not been applied to a real cluster. Adapt
+# the image, the repository URL and the export settings to your harness.
+#
+#   1. fetch   (init)  clones the repository into the "work" emptyDir.
+#   2. scan    (init)  runs the worker; reports go to the "out" emptyDir. The
+#                      worker's exit code is saved in /out/exit_code and the
+#                      container itself exits 0, because a failed init
+#                      container would stop the pod before the export.
+#   3. export  (main)  prints result.json to the log, then either uploads
+#                      /out to an S3-compatible bucket (when S3_BUCKET is set)
+#                      or keeps the pod running for HOLD_SECONDS so the
+#                      reports can be copied with kubectl cp. It exits with
+#                      the scan's code, so the Job fails on exit 2 (findings)
+#                      or 1 (error), and succeeds on 0.
+#
+# Copy the reports while the export container holds (kubectl exec + cat needs
+# no tar in the image, which kubectl cp would):
+#   pod=$(kubectl get pods -l job-name=pqcscope-scan -o name | head -n1)
+#   for f in result.json pqcscope.sarif cbom.json pqcscope.txt; do
+#     kubectl exec "$pod" -c export -- cat "/out/$f" > "$f"
+#   done
+#
+# Upload instead: set S3_BUCKET (and S3_ENDPOINT for MinIO, R2, Ceph, ...) and
+# create the credentials Secret:
+#   kubectl create secret generic pqcscope-s3 \
+#     --from-literal=AWS_ACCESS_KEY_ID=... --from-literal=AWS_SECRET_ACCESS_KEY=...
+#
+# The scan makes no network calls. Only fetch (the clone) and export (the
+# upload) do.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -16,6 +41,7 @@ metadata:
 spec:
   backoffLimit: 0 # exit 2 is a finding, not a failure to retry
   ttlSecondsAfterFinished: 3600
+  activeDeadlineSeconds: 3600
   template:
     metadata:
       labels:
@@ -27,12 +53,15 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
+        fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       volumes:
         - name: work
           emptyDir: {}
         - name: out
+          emptyDir: {}
+        - name: tmp
           emptyDir: {}
       initContainers:
         - name: fetch
@@ -44,24 +73,62 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
-      containers:
         - name: scan
-          image: pqcscope-worker:latest # the image built from the Dockerfile; pin a tag or digest
+          image: ghcr.io/radumarias/pqcscope:latest # pin a release tag or digest, e.g. :0.1.0
           env:
             - { name: PQCSCOPE_FAIL_ON, value: "high" }
-            - { name: PQCSCOPE_FORMATS, value: "sarif cbom" }
-          # Print the result file after the scan, so it shows in the Job log.
-          # The shell wrapper keeps the worker's exit status.
+            - { name: PQCSCOPE_FORMATS, value: "sarif cbom text" }
           command: ["/bin/sh", "-c"]
           args:
             - |
               /usr/local/bin/pqcscope-worker; code=$?
-              cat /out/result.json
-              exit $code
+              echo "$code" > /out/exit_code
+              exit 0
           resources:
             requests: { cpu: 250m, memory: 256Mi }
             limits: { cpu: "1", memory: 1Gi }
           volumeMounts:
             - { name: work, mountPath: /work, readOnly: true }
             - { name: out, mountPath: /out }
+          securityContext: *locked
+      containers:
+        - name: export
+          image: amazon/aws-cli:latest # pin a version or digest
+          env:
+            - { name: S3_BUCKET, value: "" }      # empty: no upload, hold for kubectl cp
+            - { name: S3_PREFIX, value: "pqcscope" }
+            - { name: S3_ENDPOINT, value: "" }    # empty: AWS S3
+            - { name: HOLD_SECONDS, value: "600" }
+            - { name: HOME, value: /tmp }         # aws-cli writes its cache here
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: pqcscope-s3, key: AWS_ACCESS_KEY_ID, optional: true } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: pqcscope-s3, key: AWS_SECRET_ACCESS_KEY, optional: true } }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              code=$(cat /out/exit_code 2>/dev/null || echo 1)
+              cat /out/result.json 2>/dev/null || echo "pqcscope-export: no result.json"
+              if [ -n "$S3_BUCKET" ]; then
+                dest="s3://$S3_BUCKET/$S3_PREFIX/$POD_NAME/"
+                set --
+                [ -n "$S3_ENDPOINT" ] && set -- --endpoint-url "$S3_ENDPOINT"
+                if ! aws "$@" s3 cp --recursive --only-show-errors /out "$dest"; then
+                  echo "pqcscope-export: upload to $dest failed" >&2
+                  exit 1
+                fi
+                echo "pqcscope-export: reports uploaded to $dest"
+              else
+                echo "pqcscope-export: holding $HOLD_SECONDS s for kubectl cp (see the comment in job.yaml)"
+                sleep "$HOLD_SECONDS"
+              fi
+              exit "$code"
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts:
+            - { name: out, mountPath: /out, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
           securityContext: *locked
