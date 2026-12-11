@@ -225,6 +225,8 @@ The document is SARIF 2.1.0 (`version`, `$schema`). Read `runs[0].results[]`:
 - `partialFingerprints["pqcscopeFindingId/v1"]` — the stable finding ID (16 hex digits). The same finding gets the same ID across runs and when unrelated code moves it to another line. See the README, section "Stable finding IDs"
 - `properties` (when a detector classified an algorithm): `algorithm`, `api`, `verdict`, `category`, `oid`
 
+Run-level: `runs[0].invocations[0].toolExecutionNotifications[]` lists what the scan could not assess (unsupported languages and lockfile formats, certificate and key files, skipped directories, files too large or binary, syntax errors, and tree-sitter detectors disabled in a build without cgo), and `runs[0].properties.notAssessed` has the same list as data. See the README, section "Not assessed".
+
 Rule-level `properties` also include `severity`, `priority`, `primitive`, `quantum`, `oid`, and `remediation`.
 
 ### CycloneDX 1.7 CBOM
@@ -235,11 +237,13 @@ The document has `bomFormat: CycloneDX` and `specVersion: "1.7"`. Each finding i
 - `cryptoProperties.assetType` (`algorithm`), `cryptoProperties.oid`, and `cryptoProperties.algorithmProperties` (`primitive`, `parameterSetIdentifier`, `executionEnvironment`)
 - custom `properties[]` (present when a verdict was set): `pqcscope:verdict`, `pqcscope:category`, `pqcscope:severity`, `pqcscope:quantum` (for example `vulnerable` or `safe`), `pqcscope:location` (`file:line`), and `pqcscope:api`
 
+`metadata.properties` carries the "Not assessed" list: `pqcscope:not-assessed-count` and one `pqcscope:not-assessed` property per item, its value the item as JSON.
+
 There is no CycloneDX `quantumSafety` object in this output. Every algorithm component includes an OID; a finding without an OID is not emitted.
 
 ### Triage (for an agent)
 
-1. Start with `pqcscope scan .` (text). Use SARIF or CBOM when you need machine-readable fields.
+1. Start with `pqcscope scan .` (text). Use SARIF or CBOM when you need machine-readable fields. Read the `Not assessed` section at the end before calling a repository clean: it lists languages, files and detectors the scan did not cover.
 2. Work critical and high first. Key-exchange / harvest-now-decrypt-later findings outrank signatures. ECDSA P-256 is escalated to severity `critical`.
 3. For each result, open the file and line, read the snippet, and confirm the API is really in use (not a comment, string, or test fixture).
 4. Map the algorithm to a migration in section 5. Do not invent library APIs or version gates; record unknown rather than guessing.

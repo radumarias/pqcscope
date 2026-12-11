@@ -189,6 +189,26 @@ Key exchange / harvest-now-decrypt-later (HNDL) findings are ranked above signat
 
 Private-key material is never written into reports.
 
+### Not assessed
+
+Every report ends with what the scan could **not** cover, so a short or empty finding list is not mistaken for a clean repository. Entries are grouped; per-file entries name the file.
+
+| Reason | What it means |
+| --- | --- |
+| `detector-disabled` | Built without cgo: the tree-sitter detector for that language is not compiled in, and only the fallback ran (the pure-Go lexer for Java, the YAML substring rules for Rust, Go, Python and Node). One entry per language, with the file count |
+| `parse-error` | The file has a syntax error (first error line given). The detectors still ran, but code in the broken region may be missed |
+| `too-large` | A source file over 2 MiB, or a lockfile over 16 MiB, was not read |
+| `binary` | A file with a supported extension contains NUL bytes and was not read as source |
+| `unsupported-language` | Source in a language pqcscope does not scan yet (PHP, Kotlin, Swift, Ruby, C#, C/C++, Scala, shell and others), per language |
+| `unsupported-file` | Dependency manifests and lockfiles of formats not read yet (`pnpm-lock.yaml`, Maven, Gradle, Composer, Bundler, SwiftPM, NuGet, ...) and certificate or key files (certificate inventory is not covered yet), per format |
+| `language-not-selected` | Files of a supported language that `--lang` left out |
+| `skipped-directory` | `node_modules`, `vendor`, `target`, `dist` and `build` directories, which the walk does not enter (`.git` and `.idea` are skipped silently) |
+| `symlink` | Symbolic links, which the walk does not follow |
+
+Files that are not code or a known format (images, Markdown, JSON data and so on) are not listed.
+
+Where it appears: the text report ends with a `Not assessed (N)` section; SARIF has one `runs[0].invocations[0].toolExecutionNotifications[]` entry per item (`descriptor.id` `pqcscope/not-assessed/<reason>`, level `warning` for `detector-disabled` and `parse-error`, otherwise `note`, with the file as a location for per-file entries) and the same list as structured data in `runs[0].properties.notAssessed`; the CBOM has `metadata.properties` `pqcscope:not-assessed-count` and one `pqcscope:not-assessed` property per item whose value is the entry as JSON (`reason`, `subject`, `count`, `examples`, `detail`, `path`, `line`). Not-assessed items never affect `--fail-on`.
+
 ## Roadmap
 
 **v0.1 (weeks 1–5, plan of record):** Java, Python, Go, Node/TypeScript, and Rust, including lockfiles, committed certificates and keys, TLS and JWT-in-code rules, CycloneDX 1.7 + SARIF + Markdown/text output, and a GitHub Action that can upload SARIF.
