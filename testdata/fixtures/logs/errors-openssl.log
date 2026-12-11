@@ -1,0 +1,6 @@
+2026-12-07T06:04:00Z worker-1 TLS error: error:0A00018A:SSL routines::dh key too small
+2026-12-07T06:04:01Z worker-1 verify error:num=68:CA signature digest algorithm too weak; error:0A000086:SSL routines::certificate verify failed (ca md too weak)
+New, TLSv1.2, Cipher is ECDHE-RSA-AES256-GCM-SHA384
+Server Temp Key: X25519, 253 bits
+Negotiated TLS1.3 group: X25519MLKEM768
+2026-12-07T06:04:02Z worker-2 SSL_connect: error:0A000102:SSL routines::unsupported protocol

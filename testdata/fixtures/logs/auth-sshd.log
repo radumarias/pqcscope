@@ -1,0 +1,8 @@
+Dec  7 06:02:00 host sshd[2001]: debug1: kex: algorithm: curve25519-sha256
+Dec  7 06:02:00 host sshd[2001]: debug1: kex: host key algorithm: rsa-sha2-512
+Dec  7 06:02:00 host sshd[2001]: debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+Dec  7 06:02:01 host sshd[2001]: Accepted publickey for deploy from 192.0.2.20 port 50022 ssh2: RSA SHA256:abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG
+Dec  7 06:02:05 host sshd[2002]: debug1: kex: algorithm: mlkem768x25519-sha256
+Dec  7 06:02:05 host sshd[2002]: debug1: kex: host key algorithm: ssh-ed25519
+Dec  7 06:02:06 host sshd[2002]: debug1: kex: server->client cipher: aes128-cbc MAC: hmac-sha1 compression: none
+Dec  7 06:02:09 host sshd[2003]: Unable to negotiate with 192.0.2.30 port 41000: no matching key exchange method found. Their offer: diffie-hellman-group1-sha1,diffie-hellman-group14-sha1 [preauth]

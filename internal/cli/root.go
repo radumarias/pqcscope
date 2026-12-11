@@ -19,7 +19,7 @@ func NewRoot() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	cmd.AddCommand(newScanCmd(), newRulesCmd(), newVersionCmd())
+	cmd.AddCommand(newScanCmd(), newLogsCmd(), newRulesCmd(), newVersionCmd())
 	return cmd
 }
 

@@ -1,0 +1,4 @@
+2026-12-07 06:07:00 worker-3 partner gateway agreed on rc4-md5 for the batch upload
+2026-12-07 06:07:01 worker-3 nightly export finished in 12s
+2026-12-07 06:07:02 worker-3 legacy bridge still signs payloads with sha1WithRSAEncryption
+2026-12-07 06:07:03 worker-3 tls ok TLSv1.2 ECDHE-RSA-AES128-GCM-SHA256
