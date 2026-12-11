@@ -1,17 +1,23 @@
 # Copyright 2026 Radu Marias
 # SPDX-License-Identifier: Apache-2.0
 #
-# Builds the worker image and runs the smoke test against it.
+# Builds the worker image and runs the smoke test against it. On pushes to
+# main and on v* tags the image is also published to GitHub Container
+# Registry as ghcr.io/radumarias/pqcscope, for linux/amd64 and linux/arm64.
 name: Docker image
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  IMAGE: ghcr.io/radumarias/pqcscope
 
 jobs:
   image:
@@ -26,3 +32,64 @@ jobs:
 
       - name: Smoke test
         run: deploy/smoke-test.sh pqcscope-worker
+
+  # Only after the smoke test passed, and never for pull requests: a pull
+  # request from a fork has no packages:write token, and an unreviewed change
+  # must not replace a published tag.
+  publish:
+    name: publish to GHCR
+    needs: image
+    if: github.event_name == 'push' && github.repository == 'radumarias/pqcscope'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      # arm64 is built under QEMU emulation. It is slower, but the C
+      # tree-sitter grammars need a native cgo build for each platform.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # main -> :main and :sha-<short>; v1.2.3 -> :1.2.3, :1.2 and :latest.
+      # :latest only ever points at a release tag.
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          flavor: |
+            latest=false
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+          labels: |
+            org.opencontainers.image.title=pqcscope
+            org.opencontainers.image.description=Finds quantum-vulnerable cryptography (CycloneDX 1.7 CBOM, SARIF, text)
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
