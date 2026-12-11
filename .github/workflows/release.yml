@@ -1,0 +1,84 @@
+# Copyright 2026 Radu Marias
+# SPDX-License-Identifier: Apache-2.0
+#
+# On a v* tag: build the CLI natively on Linux (amd64), macOS (arm64) and
+# Windows (amd64), with cgo for the tree-sitter grammars and the version,
+# commit and date stamped in, and attach the archives and their SHA-256 sums
+# to the GitHub release for the tag (created with generated notes if it does
+# not exist yet). The container image is published by docker.yml.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.goos }}-${{ matrix.goarch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, goos: linux, goarch: amd64 }
+          - { os: macos-latest, goos: darwin, goarch: arm64 }
+          - { os: windows-latest, goos: windows, goarch: amd64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          TAG: ${{ github.ref_name }}
+        run: |
+          pkg=github.com/radumarias/pqcscope/internal/version
+          date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          ext=""
+          if [ "${{ matrix.goos }}" = windows ]; then ext=.exe; fi
+          mkdir -p dist/pkg
+          go build -trimpath -ldflags "-s -w -X $pkg.Version=${TAG#v} -X $pkg.Commit=$GITHUB_SHA -X $pkg.Date=$date" \
+            -o "dist/pkg/pqcscope$ext" ./cmd/pqcscope
+          "dist/pkg/pqcscope$ext" version
+          cp LICENSE NOTICE README.md dist/pkg/
+          name="pqcscope_${TAG#v}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          if [ "${{ matrix.goos }}" = windows ]; then
+            (cd dist/pkg && 7z a -bd "../$name.zip" . >/dev/null)
+          else
+            tar -C dist/pkg -czf "dist/$name.tar.gz" .
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pqcscope-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: attach to the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum * > "pqcscope_${TAG#v}_checksums.txt"
+          if ! gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber ./*

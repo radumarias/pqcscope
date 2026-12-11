@@ -111,6 +111,7 @@ runs:
       # cross-compiles still gets a scanner for the runner it is on.
       env:
         ACTION_PATH: ${{ github.action_path }}
+        ACTION_REF: ${{ github.action_ref }}
         CGO_ENABLED: "1"
         GOCACHE: ${{ runner.temp }}/pqcscope-go/build
         GOMODCACHE: ${{ runner.temp }}/pqcscope-go/mod
@@ -122,7 +123,16 @@ runs:
         mkdir -p "$RUNNER_TEMP/pqcscope-bin"
         # -C builds inside the Action's own module. The working directory is the
         # caller's workspace, and Go would look for go.mod there.
-        go build -C "$ACTION_PATH" -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" ./cmd/pqcscope
+        # Stamp "pqcscope version" with the ref the Action was used at
+        # (uses: radumarias/pqcscope@v0.2.0 -> 0.2.0). A local "uses: ./" has no
+        # ref and keeps the 0.0.0-dev default plus the commit from git.
+        pkg=github.com/radumarias/pqcscope/internal/version
+        ldflags=""
+        if [ -n "$ACTION_REF" ]; then
+          ldflags="-X $pkg.Version=${ACTION_REF#v}"
+        fi
+        go build -C "$ACTION_PATH" -ldflags "$ldflags" -o "$RUNNER_TEMP/pqcscope-bin/pqcscope" ./cmd/pqcscope
+        "$RUNNER_TEMP/pqcscope-bin/pqcscope" version
 
     # Saved here and not at the end of the job, where a scan that fails the
     # gate would skip it.
