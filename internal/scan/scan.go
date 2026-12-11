@@ -20,6 +20,7 @@ import (
 	javadetect "github.com/radumarias/pqcscope/internal/scan/java"
 	ktdetect "github.com/radumarias/pqcscope/internal/scan/kotlin"
 	phpdetect "github.com/radumarias/pqcscope/internal/scan/php"
+	swiftdetect "github.com/radumarias/pqcscope/internal/scan/swift"
 	"github.com/radumarias/pqcscope/internal/scan/treesitter"
 )
 
@@ -353,6 +354,8 @@ func scanFile(path, root string, loaded []rules.Rule, opts Options) ([]finding.F
 		lf = phpdetect.Analyze(rel, body)
 	case "kotlin":
 		lf = ktdetect.Analyze(rel, body)
+	case "swift":
+		lf = swiftdetect.Analyze(rel, body)
 	}
 	if runConfig && lang == "go" {
 		lf = dropConfigDuplicates(lf, out)
@@ -493,6 +496,8 @@ func languageFor(path string) string {
 		return "php"
 	case ".kt", ".kts":
 		return "kotlin"
+	case ".swift":
+		return "swift"
 	default:
 		return ""
 	}
@@ -599,12 +604,12 @@ func firstNonEmpty(values ...string) string {
 
 // Languages scanned ("config" is the TLS/SSH configuration detector). Used by tests and help text.
 func Languages() []string {
-	return []string{"java", "python", "go", "node", "rust", "php", "kotlin", "config"}
+	return []string{"java", "python", "go", "node", "rust", "php", "kotlin", "swift", "config"}
 }
 
 // pureGoLanguages are detected by the pure-Go lexer detectors
 // (internal/scan/lexdetect), which run the same with and without cgo.
-var pureGoLanguages = map[string]bool{"php": true, "kotlin": true}
+var pureGoLanguages = map[string]bool{"php": true, "kotlin": true, "swift": true}
 
 // maxLockBytes is the size limit for a Cargo.lock; lockfiles of large
 // workspaces are bigger than ordinary sources.
