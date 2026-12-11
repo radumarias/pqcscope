@@ -269,6 +269,10 @@ The document has `bomFormat: CycloneDX` and `specVersion: "1.7"`. Each finding i
 
 There is no CycloneDX `quantumSafety` object in this output. Every algorithm component includes an OID; a finding without an OID is not emitted.
 
+### Logs (opt-in)
+
+`pqcscope logs <file|-> [file...]` scans server or application logs for negotiated weak or quantum-vulnerable algorithms (nginx/Apache/HAProxy TLS fields, sshd kex/host key/cipher/MAC lines, JSSE debug, OpenSSL and Go TLS errors, JSON/logfmt TLS fields). It is deterministic, offline, never run by `pqcscope scan`, and takes `--format`, `--output`, `--fail-on` (default `none`) and `--max-line-bytes`. Only run it on logs the user pointed you at.
+
 ### Triage (for an agent)
 
 1. Start with `pqcscope scan .` (text). Use SARIF or CBOM when you need machine-readable fields. Read the `Not assessed` section at the end before calling a repository clean: it lists languages, files and detectors the scan did not cover.
