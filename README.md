@@ -115,8 +115,7 @@ Where the class is recorded: the text report adds a `path class:` line to every 
 
 ### Stable finding IDs
 
-Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and the planned waivers (suppress a specific finding) are keyed on.
-Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the planned pull-request ratchet (report only new findings) and [waivers](#waivers---waivers) (accept a specific finding) are keyed on.
+Every finding gets a deterministic ID that stays the same across runs and when unrelated code is added above it. The ID is what the [pull-request ratchet](#pull-request-ratchet---baseline) (gate only on new findings) and [waivers](#waivers---waivers) (accept a specific finding) are keyed on.
 
 - **Where it appears:** SARIF `results[].partialFingerprints["pqcscopeFindingId/v1"]` (the key GitHub code scanning uses to match alerts across runs), an `id:` line in the text report, and the CBOM component property `pqcscope:finding-id`.
 - **What is hashed** (SHA-256, first 16 hex digits): the scheme version, the rule ID, the repository-relative path, the algorithm, the API, the library, the matched line with whitespace collapsed, and an occurrence index.
@@ -244,8 +243,7 @@ Out of scope for v0.1 and v0.2: live network probes, automatic fix pull requests
 
 ## GitHub Action
 
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
-This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), `waivers` (a waiver file). An empty `path` means `.` and an empty `fail-on` means `high`.
+This repository also ships a composite Action (Apache-2.0), `radumarias/pqcscope@main`, that builds the CLI and scans the caller workspace. Inputs: `path`, `fail-on` (default `high`; `none` never fails on findings), `format`, `output`, `rules-dir`, `go-version`, `fail-on-include-nonproduct` (default `false`), `waivers` (a waiver file), and the ratchet inputs `baseline` and `baseline-ref`. An empty `path` means `.` and an empty `fail-on` means `high`.
 
 The Action builds inside its own directory, so the calling repository needs no Go code, and it caches that build apart from the caller's Go caches. It leaves the Go it installs first on `PATH` for the rest of the job, so run it in its own job if other steps need a different Go.
 
