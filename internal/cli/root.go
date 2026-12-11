@@ -37,7 +37,7 @@ func newVersionCmd() *cobra.Command {
 		Short: "Print the pqcscope version",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			cmd.Printf("pqcscope %s\n", version.Version)
+			cmd.Printf("pqcscope %s\n", version.String())
 		},
 	}
 }

@@ -28,10 +28,10 @@ The scanner itself is written in Go, not Rust. Local runs use `go install`, GitH
 
 ## Install
 
-A first release has not been tagged yet. From a machine with Go 1.24 or later:
+Release archives for Linux (amd64), macOS (arm64) and Windows (amd64) are attached to each [GitHub release](https://github.com/radumarias/pqcscope/releases), with SHA-256 checksums. With Go 1.24 or later:
 
 ```bash
-go install github.com/radumarias/pqcscope/cmd/pqcscope@main
+go install github.com/radumarias/pqcscope/cmd/pqcscope@latest
 ```
 
 The module path is `github.com/radumarias/pqcscope` (not the bare name `pqcscope`) so `go install` can resolve the repository.
@@ -41,8 +41,10 @@ Or build from a checkout:
 ```bash
 git clone https://github.com/radumarias/pqcscope.git
 cd pqcscope
-go build -o pqcscope ./cmd/pqcscope
+go build -o pqcscope ./cmd/pqcscope   # or: make build, which stamps the version
 ```
+
+`pqcscope version` prints the version, commit and build date, for example `pqcscope 0.2.0 (commit 0123456789ab, built 2026-12-11T00:00:00Z)`. Release archives, the container image (the `VERSION`, `COMMIT` and `DATE` build args) and the GitHub Action (the ref it is used at) are stamped with `-ldflags -X`; `go install ...@vX.Y.Z` reports the module version.
 
 The tree-sitter detectors need a C compiler (`gcc` or `clang`) and cgo. Without one, or with `CGO_ENABLED=0`, the binary still builds: Java uses the pure-Go lexer, and Rust, Go, Python and Node fall back to the YAML substring rules. Python, Rust and Node lockfile parsers do not need cgo.
 

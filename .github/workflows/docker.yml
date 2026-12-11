@@ -28,7 +28,21 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Build the image
-        run: docker build -t pqcscope-worker .
+        run: >-
+          docker build -t pqcscope-worker
+          --build-arg VERSION=0.0.0-ci
+          --build-arg COMMIT=${{ github.sha }}
+          --build-arg DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          .
+
+      - name: Version is stamped
+        run: |
+          out=$(docker run --rm --entrypoint pqcscope pqcscope-worker version)
+          echo "$out"
+          case "$out" in
+            "pqcscope 0.0.0-ci (commit ${GITHUB_SHA:0:12}, built "*) ;;
+            *) echo "::error::pqcscope version is not stamped: $out"; exit 1 ;;
+          esac
 
       - name: Smoke test
         run: deploy/smoke-test.sh pqcscope-worker
@@ -91,5 +105,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # v1.2.3 -> 1.2.3; main -> main; the commit and the metadata build time.
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+            COMMIT=${{ github.sha }}
+            DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
